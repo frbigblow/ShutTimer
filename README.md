@@ -2,7 +2,7 @@
 
 A tiny sleep timer for Windows: pick a time with one mouse click, and your PC shuts down when it's over. Made for watching a movie in bed without getting up (or grabbing the keyboard).
 
-![ShutTimer](img/ShutTimerPreview.png) -->
+![ShutTimer](img/ShutTimerPreview.png)
 
 - **One click** on a preset time (40 min, 50 min, 1h20, 2h, 4h) starts the timer
 - **Custom time** with a slider, 100 % mouse-driven
