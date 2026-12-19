@@ -1,33 +1,59 @@
 # ShutTimer
 
-ShutTimer is a PowerShell desktop app with a Windows Forms interface for scheduling Windows shutdowns.
+A tiny sleep timer for Windows: pick a time with one mouse click, and your PC shuts down when it's over. Made for watching a movie in bed without getting up (or grabbing the keyboard).
 
-## Features
+<!-- Add a screenshot here: ![ShutTimer](docs/screenshot.png) -->
 
-- Schedule a shutdown using preset timers or a custom duration.
-- See the remaining time and cancel a scheduled shutdown.
-- Minimize the app to the Windows system tray.
-- Configure programs, files, or `taskkill` commands to run when the timer starts or shortly before shutdown.
-- Set delays for configured actions.
-- Change the app language and customize the preset timer buttons.
-- Configure options to start the app with Windows and add Start Menu or desktop shortcuts.
+- **One click** on a preset time (40 min, 50 min, 1h20, 2h, 4h) starts the timer
+- **Custom time** with a slider, 100 % mouse-driven
+- **Programs and commands** can be launched automatically with the timer (open your movie player, for example)
+- **Taskkill list** to close apps automatically
+- Minimizes to the tray, dark theme, 9 languages
+- Everything is saved: your times, your lists, your settings
 
-## Requirements
+## Quick start
 
-- Windows 10/11
-- PowerShell with Windows Forms support
+### Option 1 - the PowerShell script (`ShutTimer.ps1`)
 
-## Getting started
+1. Download `ShutTimer.ps1` and put it somewhere permanent (for example `Documents\ShutTimer`).
+2. Right-click it, then **Run with PowerShell**.
 
-Run the main `.ps1` script with PowerShell.
+> If Windows refuses to run it: right-click the file, **Properties**, tick **Unblock**, **OK**, and try again.
 
-Save your work before a scheduled shutdown.
+### Option 2 - the program (`ShutTimer.exe`)
 
-## License
+1. Download `ShutTimer.exe` and put it somewhere permanent.
+2. Double-click it.
 
-No license has been added yet.
+> If SmartScreen shows a warning: **More info**, then **Run anyway**.
 
-## Ai-cknowledgements
+That's it. No installation, no administrator rights.
 
-ShutTimer was coded by Claude AI (Sonnet 5.5) by Anthropic free account. 
+## How to use it
 
+1. Click a time button, or move the slider and click **Start**.
+2. The window goes to the tray (next to the clock). Double-click the tray icon to bring it back.
+3. Changed your mind? Click **Cancel shutdown**.
+
+Open **Settings** to change the language, edit the preset times, manage your programs and Taskkill lists, add shortcuts, or start ShutTimer with Windows.
+
+## Good to know
+
+- **Unsaved work is lost.** When the timer ends, Windows closes everything without asking (this is how `shutdown /t` works).
+- The shutdown is scheduled by Windows itself, so it still happens if you close ShutTimer.
+- Windows 10 and 11, Windows PowerShell 5.1 (already included).
+
+## How it was made
+
+ShutTimer was designed, directed and tested by BigBlow_, but **the code was written by an AI**: [Claude Sonnet 5.5](https://www.anthropic.com/claude) (Anthropic). The author described what he wanted, the AI wrote the PowerShell script, and the author ran each version on his own PC and reported the bugs until it worked. This README and the documentation were also written by the AI.
+
+Please keep in mind:
+
+- The AI could not run Windows itself, so all testing was done by the author on his own machine (Windows 10).
+- The code has not been through a professional security review. It is a single readable `.ps1` file: you are encouraged to read it before running it.
+- All translations were written by the AI and have not been reviewed by native speakers. Corrections are welcome.
+- The icons are the author's own artwork.
+
+## Documentation
+
+Everything else (registry entries, files created, config format, icons, troubleshooting, uninstall) is in **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
