@@ -1,0 +1,487 @@
+# ShutTimer - Detailed documentation
+
+This document describes exactly what ShutTimer does on your system: how it runs, what it creates, what it changes in the registry, which programs it calls, and how to remove everything.
+
+## Table of contents
+
+1. [How it works](#1-how-it-works)
+2. [Requirements](#2-requirements)
+3. [Running the PowerShell script](#3-running-the-powershell-script)
+4. [Running the .exe and building it yourself](#4-running-the-exe-and-building-it-yourself)
+5. [User interface reference](#5-user-interface-reference)
+6. [Behavior in detail](#6-behavior-in-detail)
+7. [Everything ShutTimer writes to your system](#7-everything-shuttimer-writes-to-your-system)
+8. [Registry](#8-registry)
+9. [Shortcuts](#9-shortcuts)
+10. [External programs called](#10-external-programs-called)
+11. [Configuration file](#11-configuration-file)
+12. [Icons](#12-icons)
+13. [Languages](#13-languages)
+14. [Security and privacy](#14-security-and-privacy)
+15. [Uninstall and clean-up](#15-uninstall-and-clean-up)
+16. [Troubleshooting](#16-troubleshooting)
+17. [Limitations](#17-limitations)
+18. [How this project was made](#18-how-this-project-was-made)
+
+---
+
+## 1. How it works
+
+ShutTimer is a single PowerShell script (`ShutTimer.ps1`) that draws a Windows Forms window. It can also be compiled to a `.exe` (see section 4); both behave the same.
+
+When you start a timer, ShutTimer does **not** count the time itself. It asks Windows to do it:
+
+```
+shutdown.exe /s /t <seconds>
+```
+
+This is the key design point: the countdown lives inside Windows, not inside ShutTimer. So:
+
+- Closing ShutTimer (window, tray, `.exe` closed, script ended) **does not cancel** the shutdown.
+- Cancelling is done with `shutdown.exe /a`, which ShutTimer calls when you press **Cancel shutdown**.
+- ShutTimer saves the planned shutdown time in its config file, so when you reopen it, the countdown shows up again.
+
+What ShutTimer itself needs to stay running for: the optional **"Before shutdown"** actions (see 6.4), the tray icon, and the live countdown display.
+
+## 2. Requirements
+
+- Windows 10 or Windows 11
+- Windows PowerShell 5.1 (included with Windows) for the `.ps1`; nothing for the `.exe`
+- No administrator rights (everything is written in your own user profile and `HKEY_CURRENT_USER`)
+- Killing processes of other users or elevated (administrator) programs with the Taskkill list needs ShutTimer itself to run as administrator
+
+## 3. Running the PowerShell script
+
+### 3.1 Normal launch
+
+Right-click `ShutTimer.ps1`, then **Run with PowerShell**.
+
+Or from a PowerShell window:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\ShutTimer.ps1
+```
+
+### 3.2 "Running scripts is disabled" / blocked file
+
+- **Downloaded file:** right-click, **Properties**, tick **Unblock**, **OK**. Or in PowerShell: `Unblock-File .\ShutTimer.ps1`
+- **Execution policy:** the right-click **Run with PowerShell** entry usually lets the script run for that one process, and the shortcuts and autostart entry created by ShutTimer use `-ExecutionPolicy Bypass` for their own process. Nothing is changed system-wide.
+
+### 3.3 Hidden relaunch (no console window)
+
+When started normally, the script relaunches itself once with:
+
+```
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "<script>" -Relaunched
+```
+
+and the first instance exits. This is how the console window disappears. The `-Relaunched` switch tells the second instance not to relaunch again (the old name `-Relance` still works as an alias).
+
+Because Windows applies the "hidden" start mode to the first window of the relaunched process, ShutTimer explicitly shows its window once at startup in that case.
+
+The relaunch is skipped when:
+
+- the script runs inside **PowerShell ISE** (it just runs directly, which is handy for debugging), or
+- ShutTimer runs as a compiled `.exe`, or
+- the script has no file path (for example, code pasted in a console).
+
+### 3.4 Keep the file where it is
+
+Autostart and shortcuts store the **path of the script/exe**. If you move the file, just launch it once from its new place: ShutTimer rewrites the autostart entry and existing shortcuts at every startup, so the paths are fixed automatically.
+
+## 4. Running the .exe and building it yourself
+
+### 4.1 Using the .exe
+
+Double-click `ShutTimer.exe`. No installation.
+
+The `.exe` is the same script compiled with [ps2exe](https://github.com/MScholtes/PS2EXE). Some antivirus engines and SmartScreen flag **any** executable produced by ps2exe because it embeds a script. If that bothers you, use the `.ps1` (readable source) or build the `.exe` yourself.
+
+### 4.2 Building the .exe
+
+```powershell
+Install-Module ps2exe -Scope CurrentUser
+Invoke-ps2exe .\ShutTimer.ps1 .\ShutTimer.exe -noConsole -STA -iconFile .\app.ico
+```
+
+- `-noConsole` is required (no black window).
+- `-STA` is required: without it, the file picker of the Programs list can crash.
+- `-iconFile` is optional; it sets the icon of the `.exe` file itself. It is independent from the base64 icons described in section 12.
+
+### 4.3 How the script detects the .exe
+
+At startup, ShutTimer looks at the name of its own process (`[System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName`):
+
+- `powershell.exe`, `pwsh.exe` or `powershell_ise.exe` -> it is a script, launched through PowerShell
+- anything else -> it is a compiled `.exe`
+
+In `.exe` mode:
+
+- no hidden relaunch;
+- the autostart entry and the shortcuts point **directly to the .exe** (no `powershell.exe -File ...`);
+- shortcuts are created with a normal window (not minimized).
+
+## 5. User interface reference
+
+### 5.1 Main window
+
+| Element | What it does |
+|---|---|
+| **5 preset buttons** | Starts the timer immediately with that duration. Default: 40 min, 50 min, 1h20, 2h, 4h. The slider moves to the same value. |
+| **Custom time slider** | 5 minutes to 8 hours, in 5 minute steps. The last value is remembered. |
+| **- 5 min / + 5 min** | Fine adjustment of the slider. |
+| **Start** | Starts the timer with the slider value. |
+| **Status line** | "Shutdown at HH:mm - H:MM:SS left", refreshed every second. |
+| **Cancel shutdown** | Runs `shutdown /a`. Enabled only when a shutdown is scheduled. |
+| **Settings** | Opens the Settings window. |
+
+Clicking a time while a shutdown is already scheduled **replaces** it with the new duration.
+
+### 5.2 Settings window
+
+| Item | Description |
+|---|---|
+| **Language** | 9 languages. Applied immediately; the window reopens in the new language. |
+| **Programs / cmd (n)...** | The list of programs and commands (see 5.3). |
+| **Taskkill (n)...** | The list of processes to close (see 5.4). |
+| **Edit preset times...** | Change the 5 preset buttons (5.5). |
+| **Start with Windows** | Adds/removes the autostart registry value (section 8). |
+| **Add to Start menu** | Creates/removes the Start menu shortcut (section 9). |
+| **Desktop shortcut** | Creates/removes the desktop shortcut (section 9). |
+| **Minimize to the system tray** | After starting a timer, the window goes to the tray. Also: the close button sends the window to the tray while a timer is running. When off, there is no tray icon. |
+| **Minimize the window (taskbar)** | After starting a timer, the window is minimized to the taskbar. Only available when "tray" is off. |
+| **Close ShutTimer after the timer starts** | Closes the app once the timer is running (see 6.5 for the exception). |
+
+### 5.3 Programs / commands window
+
+A list of things launched together with the timer. Two kinds of entries:
+
+- **App or file...**: you pick a file with the normal Windows file picker, and optionally type arguments. It is started with `Start-Process`, so it works for programs (`.exe`), documents and media (opened with their default app), and `.lnk` shortcuts. The working directory is the folder of the file.
+- **cmd command...**: a command line run with `cmd.exe /c "<your command>"`. A console window is visible.
+
+Buttons: add, **Delete** (selected entry), **Run now** (runs the whole list immediately, without starting a timer).
+
+At the bottom, choose **when** the list runs: *Manual only*, *When the timer starts*, or *Before shutdown* (N minutes before, 1 to 600).
+
+### 5.4 Taskkill window
+
+A list of process names (for example `vlc.exe`). The box at the top lists the processes currently running so you can pick one with the mouse; you can also type a name. If you type a name without extension, `.exe` is added.
+
+**Kill now** (after a confirmation) kills every process of the list. The same *Manual only / When the timer starts / Before shutdown* choice exists at the bottom.
+
+### 5.5 Edit preset times window
+
+Five numeric fields (1 to 480 minutes, arrows move by 5). The label next to each field shows the result (for example 85 -> `1h25`). **Save** applies and stores them, **Default** restores 40/50/80/120/240, **Cancel** closes without changes.
+
+### 5.6 Theme
+
+The interface is always dark. The title bar is dark on Windows 10 1809+ and Windows 11. Standard Windows dialogs (the file picker, message boxes, the small text input boxes) cannot be themed and stay light.
+
+## 6. Behavior in detail
+
+### 6.1 Starting a timer
+
+For a duration of *N* minutes, ShutTimer:
+
+1. Runs `shutdown.exe /a` (cancels any pending shutdown, **including one scheduled by another tool**).
+2. Runs `shutdown.exe /s /t <N x 60>`. If it returns an error code, a message shows the code and nothing else happens.
+3. Saves the end time and the Windows boot time in the config file.
+4. If **no timer was active before**, runs the lists set to *When the timer starts* (Taskkill first, then Programs).
+5. Applies the window options (6.5).
+
+Because of step 4, changing the duration of a running timer does not relaunch your programs.
+
+> `shutdown /t` with a value above 0 implies `/f`: applications are closed without asking, so **unsaved work is lost**. Windows may also show its own "you're about to be signed out" notification.
+
+### 6.2 Cancelling
+
+**Cancel shutdown** (window or tray menu) runs `shutdown.exe /a` and clears the saved end time.
+
+### 6.3 Reopening ShutTimer during a countdown
+
+At startup the saved end time is checked:
+
+- If it is in the past, it is discarded.
+- If the Windows boot time changed since the timer was started (the PC rebooted, so the scheduled shutdown no longer exists), it is discarded.
+- Otherwise the countdown is displayed again.
+
+The boot time is read with `Get-CimInstance Win32_OperatingSystem` (`LastBootUpTime`), which needs no special rights.
+
+### 6.4 Lists and their three modes
+
+| Mode | When the list runs |
+|---|---|
+| Manual only | Never automatically. Use the **Run now / Kill now** buttons. |
+| When the timer starts | Once, when a timer starts and no timer was active before. |
+| Before shutdown | Once, N minutes before the shutdown time. Checked every second while ShutTimer runs. |
+
+Defaults: Programs = *When the timer starts*, Taskkill = *Manual only*. If both lists fire at the same moment, Taskkill runs before Programs.
+
+If ShutTimer is reopened after the "before shutdown" moment has already passed, the action is considered done and is not replayed.
+
+### 6.5 Window options after starting a timer
+
+In this order:
+
+1. **Close after start** is ticked **and** no list needs the app (no list in *Before shutdown* mode with entries) -> ShutTimer closes. The shutdown stays scheduled in Windows.
+2. Otherwise, **Minimize to tray** is ticked -> window hidden, tray notification shown.
+3. Otherwise, **Minimize the window** is ticked -> minimized to the taskbar.
+4. Otherwise the window stays as it is.
+
+"Close after start" is deliberately **ignored** when a "before shutdown" action is pending, because those actions can only run while ShutTimer is open.
+
+### 6.6 Closing the window yourself
+
+- A timer is running and **tray is on** -> the window goes to the tray.
+- A timer is running, **tray is off**, and a "before shutdown" action is pending -> a confirmation asks if you really want to quit (the shutdown stays, the pending action is lost).
+- Otherwise it simply closes.
+
+The tray menu has **Show window**, **Cancel shutdown** and **Quit**. Double-clicking the tray icon shows the window.
+
+## 7. Everything ShutTimer writes to your system
+
+| Where | What | When | How to remove |
+|---|---|---|---|
+| `%APPDATA%\ShutTimer\config.json` | Your settings, lists and the scheduled shutdown | Saved whenever something changes | Delete the folder |
+| `%APPDATA%\ShutTimer\ShutTimer.ico` | Copy of your app icon (only if you pasted one) | When a shortcut is created | Delete the folder |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ShutTimer` | Autostart | "Start with Windows" ticked | Untick it, or see section 15 |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\ShutTimer.lnk` | Start menu shortcut | "Add to Start menu" ticked | Untick it, or delete the file |
+| `<Desktop>\ShutTimer.lnk` | Desktop shortcut | "Desktop shortcut" ticked | Untick it, or delete the file |
+
+Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows`, no temporary files, no network access.
+
+`<Desktop>` is your real desktop folder as reported by Windows (it can be inside OneDrive).
+
+## 8. Registry
+
+ShutTimer touches **one registry value**, only under your own user (`HKEY_CURRENT_USER`), and only when you tick or untick **Start with Windows**.
+
+| | |
+|---|---|
+| Key | `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` |
+| Value name | `ShutTimer` |
+| Type | `REG_SZ` (string) |
+
+**Data for the `.ps1`:**
+
+```
+"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -File "C:\path\to\ShutTimer.ps1" -Relaunched
+```
+
+**Data for the `.exe`:**
+
+```
+"C:\path\to\ShutTimer.exe"
+```
+
+Behavior:
+
+- Ticking the box writes the value. Unticking it deletes the value.
+- At each startup, if the value exists, it is rewritten with the current path (so a moved file keeps working).
+- Windows lists this entry in **Task Manager > Startup apps**. If you disable it there, Windows stores that choice itself (under `...\Explorer\StartupApproved\Run`); ShutTimer does not write that key.
+
+**Legacy value:** the previous name of the project was `ArretPC`. If the value `ArretPC` exists under the same key, ShutTimer deletes it at startup and, if it was there, enables the new `ShutTimer` value instead.
+
+**Check it yourself:**
+
+```
+reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ShutTimer
+```
+
+## 9. Shortcuts
+
+Both shortcuts (Start menu, desktop) are created through the `WScript.Shell` COM object and are named `ShutTimer.lnk`.
+
+| Property | Script (`.ps1`) | Executable (`.exe`) |
+|---|---|---|
+| Target | `...\WindowsPowerShell\v1.0\powershell.exe` | the `.exe` |
+| Arguments | `-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -File "<script>" -Relaunched` | none |
+| Start in | folder of the script | folder of the `.exe` |
+| Window | minimized | normal |
+| Icon | your app icon (`%APPDATA%\ShutTimer\ShutTimer.ico,0`) if you pasted one, otherwise the default | same; otherwise the icon of the `.exe` |
+| Comment | localized description | same |
+
+Existing shortcuts are rewritten at each startup (to follow a moved file and a changed icon). If the desktop still shows an old icon after you change it, untick and tick the shortcut again, or clear the Windows icon cache.
+
+**Legacy shortcut:** the old `Arrêt programmé du PC.lnk` in the Start menu is deleted and replaced by `ShutTimer.lnk`.
+
+## 10. External programs called
+
+| Command | Purpose |
+|---|---|
+| `shutdown.exe /s /t <seconds>` | Schedule the shutdown |
+| `shutdown.exe /a` | Cancel a pending shutdown (also called before each new one) |
+| `taskkill.exe /F /T /IM "<name>"` | One call per process in the Taskkill list. `/F` forces, `/T` also kills child processes |
+| `cmd.exe /c "<command>"` | Entries of type "cmd command" |
+| `Start-Process <file> [arguments]` | Entries of type "App or file" |
+| `Get-CimInstance Win32_OperatingSystem` | Read the last boot time |
+
+Native calls (Windows API): `SetProcessDPIAware` (sharp display on scaled screens), `DwmSetWindowAttribute` (dark title bar), `ShowWindow` (show the window after a hidden relaunch).
+
+`shutdown.exe`, `taskkill.exe` and `cmd.exe` are launched by name and resolved by Windows from the system folders.
+
+## 11. Configuration file
+
+`%APPDATA%\ShutTimer\config.json` (UTF-8, edited by the app; you can edit it by hand while ShutTimer is closed).
+
+```json
+{
+  "Minutes": 80,
+  "EndTicks": 0,
+  "BootTicks": 0,
+  "ProgMode": 1,
+  "ProgMin": 1,
+  "KillMode": 0,
+  "KillMin": 1,
+  "Presets": [40, 50, 80, 120, 240],
+  "Lang": "en",
+  "MinToTray": true,
+  "MinimizeWindow": false,
+  "CloseAfterStart": false,
+  "Programs": [
+    { "Type": "prog", "Path": "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe", "Args": "--fullscreen" },
+    { "Type": "cmd", "Path": "echo hello", "Args": "" }
+  ],
+  "Kills": ["chrome.exe", "discord.exe"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Minutes` | Last selected custom duration (5-minute steps) |
+| `EndTicks` | Planned shutdown time, as .NET ticks of local time. `0` = nothing scheduled |
+| `BootTicks` | Windows boot time (ticks) when the timer started, to detect a reboot |
+| `ProgMode` / `KillMode` | `0` manual only, `1` when the timer starts, `2` before shutdown |
+| `ProgMin` / `KillMin` | Minutes before the shutdown for mode `2` (1-600) |
+| `Presets` | The 5 preset durations in minutes |
+| `Lang` | `fr`, `en`, `es`, `de`, `it`, `pt`, `ru`, `ja` or `zh` |
+| `MinToTray` | Minimize to the tray after starting a timer (default `true`) |
+| `MinimizeWindow` | Minimize to the taskbar after starting (used when `MinToTray` is `false`) |
+| `CloseAfterStart` | Close the app after starting (ignored if a "before shutdown" action is pending) |
+| `Programs[].Type` | `prog` (app or file) or `cmd` (command line) |
+| `Programs[].Path` | File path, or the command line for `cmd` |
+| `Programs[].Args` | Arguments (for `prog` only) |
+| `Kills[]` | Process names for taskkill |
+
+If the file is missing or unreadable, defaults are used. On the very first start, if `%APPDATA%\ArretPC\config.json` (old version) exists, it is **copied** (not moved) to the new location.
+
+## 12. Icons
+
+ShutTimer uses two icons, both optional:
+
+| Icon | Used for |
+|---|---|
+| **App icon** | The window and taskbar, and the Start menu / desktop shortcuts |
+| **Tray icon** | The notification area. If empty, the app icon is used |
+
+Without any icon, Windows' generic application icon is used in the tray and shortcuts keep the PowerShell (or `.exe`) icon.
+
+### 12.1 Adding your icons
+
+1. Prepare `.ico` files (below).
+2. Convert each to base64. In PowerShell:
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes(".\app.ico")) | Set-Clipboard
+   ```
+3. Open `ShutTimer.ps1` in a text editor. At the top, paste the base64 between the `@'` and `'@` lines of `$IconAppBase64` and `$IconTrayBase64`. Line breaks are fine, and a `data:image/...;base64,` prefix is accepted.
+4. Save the file (UTF-8 with BOM) and relaunch. If you build the `.exe`, build it after pasting.
+
+### 12.2 Recommended sizes
+
+A single `.ico` can hold several sizes; Windows picks the best one.
+
+| Icon | Sizes to include |
+|---|---|
+| App | 16, 24, 32, 48, 64, 128, 256 px |
+| Tray | 16, 20, 24, 32, 40, 48 px |
+
+Source images must be **square**. If your image is not square (for example 616 x 648), put it on a square transparent canvas first, otherwise it will be stretched. With ImageMagick:
+
+```
+magick app.png -define icon:auto-resize=256,128,64,48,32,24,16 app.ico
+magick tray.png -define icon:auto-resize=48,40,32,24,20,16 tray.ico
+```
+
+### 12.3 If an icon does not load
+
+At startup, a warning window tells you why: not valid base64, not an `.ico` (a PNG is detected by its first bytes `89 50 4E 47`), or the icon could not be loaded. The file must be a real `.ico`, not a renamed `.png`.
+
+The shortcut icon is read from `%APPDATA%\ShutTimer\ShutTimer.ico`, which ShutTimer writes from your pasted base64 when it creates a shortcut.
+
+## 13. Languages
+
+French, English, Spanish, German, Italian, Portuguese, Russian, Japanese and Chinese (Simplified). On the first launch, the language follows the Windows display language if it is one of these, otherwise English.
+
+All texts are in the `$Strings` table near the top of the script (one block per language, same keys everywhere). To add a language:
+
+1. Copy a language block (for example `en = @{ ... }`), rename it with the language code, and translate the values.
+2. Add the code and display name to the `$Languages` list.
+
+Keep `{0}`, `{1}`... and `` `n `` as they are. Do not use typographic quotes (curly quotes) inside strings: PowerShell treats them as normal quotes and the script would break. Fonts: the interface uses Segoe UI; Japanese and Chinese characters are displayed through Windows font fallback.
+
+## 14. Security and privacy
+
+- No network access, no telemetry, no update check.
+- No administrator rights requested; it only writes to your user profile and `HKEY_CURRENT_USER`.
+- `-ExecutionPolicy Bypass` is only used for the ShutTimer process started by its own autostart entry and shortcuts. The system execution policy is not modified.
+- You choose what the Programs and Taskkill lists run. They are executed with your own rights.
+- The `.ps1` is readable source; you can review it before running it. Compiled `.exe` files from ps2exe can trigger antivirus false positives (see 4.1).
+
+## 15. Uninstall and clean-up
+
+**The clean way:** open Settings and untick **Start with Windows**, **Add to Start menu** and **Desktop shortcut**, then close ShutTimer and delete the `.ps1` / `.exe`.
+
+**Manual clean-up** (PowerShell):
+
+```powershell
+# Autostart (and the legacy value of the old version)
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ShutTimer /f
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ArretPC /f
+
+# Shortcuts
+Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ShutTimer.lnk" -ErrorAction SilentlyContinue
+Remove-Item "$([Environment]::GetFolderPath('Desktop'))\ShutTimer.lnk" -ErrorAction SilentlyContinue
+
+# Settings and icon copy (and the old version's folder)
+Remove-Item "$env:APPDATA\ShutTimer" -Recurse -ErrorAction SilentlyContinue
+Remove-Item "$env:APPDATA\ArretPC" -Recurse -ErrorAction SilentlyContinue
+```
+
+**Cancel a pending shutdown** at any time, even without ShutTimer: open a terminal and run `shutdown /a`.
+
+## 16. Troubleshooting
+
+| Problem | Cause / fix |
+|---|---|
+| Nothing happens when I right-click > Run with PowerShell | The file may be blocked: Properties > Unblock. |
+| The window is not visible, only the tray icon | Double-click the tray icon. Make sure you use a recent version of the script (older ones could stay hidden after the hidden relaunch). |
+| The window was minimized to the tray and I cannot find it | Check the hidden icons (`^`) next to the clock, or turn off "Minimize to the system tray". |
+| An error window with a script error appears at startup | Copy the message; check that the file is saved as UTF-8 **with BOM** and contains no curly quotes if you edited it. |
+| Warning about icons at startup | See 12.3. |
+| Desktop shortcut shows the PowerShell icon | No app icon pasted, or the Windows icon cache is stale: untick/tick the shortcut again. |
+| `shutdown.exe returned code N` | Windows refused the request (for example a policy). Run `shutdown /s /t 600` in a terminal to see the real message. |
+| Taskkill does nothing for an app | The process name is wrong (check it in Task Manager > Details), or the app is elevated and ShutTimer is not. |
+| The countdown disappeared after a reboot | Expected: a reboot cancels a pending `shutdown /t`. ShutTimer detects it and clears the timer. |
+| The `.exe` is flagged by SmartScreen/antivirus | Typical for ps2exe executables. Use the `.ps1`, or build the `.exe` yourself (4.2). |
+
+## 17. Limitations
+
+- The slider goes up to 8 hours. To change it, edit `$MaxMinutes` at the top of the script (preset times use the same limit).
+- No protection against launching ShutTimer twice: two copies would each show a tray icon (they share the same Windows shutdown timer and config file).
+- The shutdown always uses Windows' forced mode (see 6.1). There is no option to let applications ask to save.
+- Actions in *Before shutdown* mode need ShutTimer to stay open until that moment.
+- The dark theme cannot be turned off.
+- Designed for Windows 10 and 11 with Windows PowerShell 5.1. PowerShell 7 has not been tested.
+
+## 18. How this project was made
+
+In the interest of transparency:
+
+- **Authorship.** The ideas, the feature list, the design choices and all the testing come from the author. The source code of `ShutTimer.ps1` was **written by an AI, Claude Sonnet 5.5 (Anthropic)**, in a chat conversation. This documentation and the README were written the same way.
+- **Process.** The author described the tool he wanted (a mouse-only shutdown timer for his bedroom PC) and then asked for changes step by step: preset buttons, a custom time slider, program and taskkill lists, tray, dark theme, languages, shortcuts, icons, `.exe` support. After every change he ran the script on his own PC and reported errors and visual problems, and the AI corrected the code.
+- **Testing.** The AI had no Windows or PowerShell available in its environment: it wrote the code **without being able to run it**. Every bug found (for example a hidden window after the relaunch, or typographic quotes breaking the Chinese strings) was found by the author running the script. The tool was tested on Windows 10; Windows 11 and PowerShell 7 have not been tested by the author.
+- **Review.** The code has not been audited by a security professional. It is intentionally a single readable file with no dependency and no network access, so that anyone can check what it does. Section 7 to 10 list everything it writes and runs.
+- **Translations.** The nine languages were written by the AI. They are meant for short interface labels and have not been reviewed by native speakers, so some wording may sound unnatural. Corrections are welcome.
+- **Assets.** The icons are the author's own work and are not part of the generated code (you paste your own base64 icons, see section 12).
+
+If you find a bug or a mistake, please open an issue.
