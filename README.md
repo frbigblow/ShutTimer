@@ -27,7 +27,7 @@ Save your work before a scheduled shutdown.
 
 No license has been added yet.
 
-## AIcknowledgements
+## Ai-cknowledgements
 
 ShutTimer was coded by Claude AI (Sonnet 5.5) by Anthropic free account. 
 
