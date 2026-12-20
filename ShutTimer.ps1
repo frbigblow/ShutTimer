@@ -1,4 +1,4 @@
-﻿<#
+<#
   ShutTimer.ps1 - PC shutdown timer (WinForms window, fully mouse-driven)
 
   - Click a preset time = starts the shutdown timer (and runs your programs/commands list)
@@ -40,15 +40,48 @@ AAABAAEAAAAAAAEAIAAoIAQAFgAAACgAAAAAAQAAAAIAAAEAIAAAAAAAAAAEACAcAAAgHAAAAAAAAAAA
 '@
 # ======================================================================
 
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
-if (-not ('Native.Win' -as [type])) { Add-Type -Namespace Native -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();' }
-if (-not ('Native.Dwm' -as [type])) { Add-Type -Namespace Native -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);' }
-if (-not ('Native.Shw' -as [type])) { Add-Type -Namespace Native -Name Shw -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);' }
-if (-not ('DarkColors' -as [type])) {
-    # Dark colors for the tray context menu
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+# ONE single small compile for every native helper (each Add-Type compile costs memory, so only one is done)
+if (-not ('ShutNative' -as [type])) {
     Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
+
+public static class ShutNative {
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+    [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr h, IntPtr min, IntPtr max);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long c, out long e, out long k, out long u);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    // Frees what can be freed: garbage collection + trims the working set (what Task Manager shows as memory)
+    public static void TrimMemory() {
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        using (Process p = Process.GetCurrentProcess()) {
+            SetProcessWorkingSetSize(p.Handle, (IntPtr)(-1), (IntPtr)(-1));
+        }
+    }
+
+    // Boot time = creation time of the System process (PID 4), in local ticks. 0 if unavailable.
+    public static long BootTicks() {
+        IntPtr h = OpenProcess(0x1000, false, 4);   // PROCESS_QUERY_LIMITED_INFORMATION
+        if (h == IntPtr.Zero) return 0;
+        try {
+            long c, e, k, u;
+            if (GetProcessTimes(h, out c, out e, out k, out u)) return DateTime.FromFileTime(c).Ticks;
+            return 0;
+        } finally { CloseHandle(h); }
+    }
+}
+
+// Dark colors for the tray context menu
 public class DarkColors : ProfessionalColorTable {
     public override Color MenuItemSelected { get { return Color.FromArgb(70, 70, 70); } }
     public override Color MenuItemBorder { get { return Color.FromArgb(90, 90, 90); } }
@@ -57,8 +90,16 @@ public class DarkColors : ProfessionalColorTable {
 }
 '@
 }
-[void][Native.Win]::SetProcessDPIAware()
+[void][ShutNative]::SetProcessDPIAware()
 [System.Windows.Forms.Application]::EnableVisualStyles()
+
+# Display scaling (100 % = 96 dpi, 125 % = 120, 150 % = 144, 175 % = 168...).
+# All layout values in this script are written for 96 dpi and multiplied by $script:Scale with S().
+# Fonts are in points, so Windows already scales them by itself.
+$g0 = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+$script:Scale = [math]::Max(1.0, $g0.DpiX / 96.0)
+$g0.Dispose()
+function S($n) { return [int][math]::Round([double]$n * $script:Scale) }
 trap { [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message + "`n`n" + $_.InvocationInfo.PositionMessage, 'ShutTimer error'); break }
 
 # ============================== Settings ==============================
@@ -79,11 +120,14 @@ $RunKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $Languages = [ordered]@{ fr = 'Français'; en = 'English'; es = 'Español'; de = 'Deutsch'; it = 'Italiano'; pt = 'Português'; ru = 'Русский'; ja = '日本語'; zh = '中文' }
 $Strings = @{
     fr = @{
-        head = 'Éteindre le PC dans…'
-        settings = '⚙ Paramètres'; custom = 'Temps perso'; start = '▶  Démarrer'; cancel = "✖  Annuler l'arrêt"
-        st_active = 'Arrêt à {0:HH:mm}   -   reste {1}:{2:00}:{3:00}'; st_now = 'Arrêt en cours…'; st_none = 'Aucun arrêt programmé'
-        tray_active = 'Arrêt à {0:HH:mm} (reste {1}:{2:00})'; balloon = 'Arrêt à {0:HH:mm}'
-        m_show = 'Afficher la fenêtre'; m_cancel = "Annuler l'arrêt"; m_quit = 'Quitter'
+        set_action = 'Action à la fin'
+        head_in = 'dans…'
+        act_shutdown = 'Éteindre'; act_restart = 'Redémarrer'; act_sleep = 'Mettre en veille'; act_hibernate = 'Hiberner'; act_logoff = 'Se déconnecter'; act_lock = 'Verrouiller'
+        quit_q2 = "Cette action (veille, hibernation, déconnexion, verrouillage) est effectuée par ShutTimer : si tu quittes, elle ne sera pas exécutée.`n`nQuitter ?"; opt_launch = "Au lancement de ShutTimer"
+        settings = '⚙ Paramètres'; custom = 'Temps perso'; start = '▶  Démarrer'; cancel = "✖  Annuler le minuteur"
+        st_active = '{0} à {1:HH:mm}   -   reste {2}:{3:00}:{4:00}'; st_now = 'Action en cours…'; st_none = 'Aucun minuteur en cours'
+        tray_active = '{0} à {1:HH:mm} (reste {2}:{3:00})'; balloon = '{0} à {1:HH:mm}'
+        m_show = 'Afficher la fenêtre'; m_cancel = "Annuler le minuteur"; m_quit = 'Quitter'
         quit_q = "L'arrêt reste programmé, mais les actions « avant l'arrêt » ne seront plus déclenchées.`n`nQuitter ?"
         err_shutdown = 'shutdown.exe a renvoyé le code {0}.'
         err_launch = "Impossible de lancer :`n{0}`n`n{1}"
@@ -104,15 +148,18 @@ $Strings = @{
         set_tray = 'Réduire dans la zone de notification (tray)'
         set_minimize = 'Réduire la fenêtre (barre des tâches)'
         set_close = 'Fermer ShutTimer après le démarrage du timer'
-        tip_close = "L'arrêt programmé reste actif. Ignoré si une liste est réglée sur « Avant l'arrêt » (l'application doit rester ouverte)."
+        tip_close = "Le minuteur reste actif pour Éteindre/Redémarrer. Ignoré pour Veille, Hibernation, Déconnexion, Verrouillage, ou si une liste est réglée sur « Avant l'arrêt » (l'application doit rester ouverte)."
         err_shortcut = "Impossible de modifier le raccourci :`n{0}"
     }
     en = @{
-        head = 'Shut down the PC in…'
-        settings = '⚙ Settings'; custom = 'Custom time'; start = '▶  Start'; cancel = '✖  Cancel shutdown'
-        st_active = 'Shutdown at {0:HH:mm}   -   {1}:{2:00}:{3:00} left'; st_now = 'Shutting down…'; st_none = 'No shutdown scheduled'
-        tray_active = 'Shutdown at {0:HH:mm} ({1}:{2:00} left)'; balloon = 'Shutdown at {0:HH:mm}'
-        m_show = 'Show window'; m_cancel = 'Cancel shutdown'; m_quit = 'Quit'
+        set_action = 'Action at the end'
+        head_in = 'in…'
+        act_shutdown = 'Shut down'; act_restart = 'Restart'; act_sleep = 'Sleep'; act_hibernate = 'Hibernate'; act_logoff = 'Sign out'; act_lock = 'Lock'
+        quit_q2 = "This action (sleep, hibernate, sign out, lock) is performed by ShutTimer: if you quit, it will not run.`n`nQuit?"; opt_launch = 'When ShutTimer starts'
+        settings = '⚙ Settings'; custom = 'Custom time'; start = '▶  Start'; cancel = '✖  Cancel timer'
+        st_active = '{0} at {1:HH:mm}   -   {2}:{3:00}:{4:00} left'; st_now = 'In progress…'; st_none = 'No timer running'
+        tray_active = '{0} at {1:HH:mm} ({2}:{3:00} left)'; balloon = '{0} at {1:HH:mm}'
+        m_show = 'Show window'; m_cancel = 'Cancel timer'; m_quit = 'Quit'
         quit_q = "The shutdown stays scheduled, but the 'before shutdown' actions will no longer run.`n`nQuit?"
         err_shutdown = 'shutdown.exe returned code {0}.'
         err_launch = "Unable to launch:`n{0}`n`n{1}"
@@ -133,15 +180,18 @@ $Strings = @{
         set_tray = 'Minimize to the system tray'
         set_minimize = 'Minimize the window (taskbar)'
         set_close = 'Close ShutTimer after the timer starts'
-        tip_close = "The scheduled shutdown stays active. Ignored if a list is set to 'Before shutdown' (the app must stay open)."
+        tip_close = "The timer stays active for Shut down/Restart. Ignored for Sleep, Hibernate, Sign out, Lock, or if a list is set to 'Before shutdown' (the app must stay open)."
         err_shortcut = "Unable to change the shortcut:`n{0}"
     }
     es = @{
-        head = 'Apagar el PC en…'
-        settings = '⚙ Ajustes'; custom = 'Tiempo personalizado'; start = '▶  Iniciar'; cancel = '✖  Cancelar el apagado'
-        st_active = 'Apagado a las {0:HH:mm}   -   quedan {1}:{2:00}:{3:00}'; st_now = 'Apagando…'; st_none = 'Ningún apagado programado'
-        tray_active = 'Apagado a las {0:HH:mm} (quedan {1}:{2:00})'; balloon = 'Apagado a las {0:HH:mm}'
-        m_show = 'Mostrar ventana'; m_cancel = 'Cancelar el apagado'; m_quit = 'Salir'
+        set_action = 'Acción al final'
+        head_in = 'en…'
+        act_shutdown = 'Apagar'; act_restart = 'Reiniciar'; act_sleep = 'Suspender'; act_hibernate = 'Hibernar'; act_logoff = 'Cerrar sesión'; act_lock = 'Bloquear'
+        quit_q2 = "Esta acción (suspender, hibernar, cerrar sesión, bloquear) la realiza ShutTimer: si sales, no se ejecutará.`n`n¿Salir?"; opt_launch = 'Al iniciar ShutTimer'
+        settings = '⚙ Ajustes'; custom = 'Tiempo personalizado'; start = '▶  Iniciar'; cancel = '✖  Cancelar el temporizador'
+        st_active = '{0} a las {1:HH:mm}   -   quedan {2}:{3:00}:{4:00}'; st_now = 'En curso…'; st_none = 'Ningún temporizador activo'
+        tray_active = '{0} a las {1:HH:mm} (quedan {2}:{3:00})'; balloon = '{0} a las {1:HH:mm}'
+        m_show = 'Mostrar ventana'; m_cancel = 'Cancelar el temporizador'; m_quit = 'Salir'
         quit_q = "El apagado sigue programado, pero las acciones 'antes del apagado' ya no se ejecutarán.`n`n¿Salir?"
         err_shutdown = 'shutdown.exe devolvió el código {0}.'
         err_launch = "No se pudo iniciar:`n{0}`n`n{1}"
@@ -162,15 +212,18 @@ $Strings = @{
         set_tray = 'Minimizar a la bandeja del sistema'
         set_minimize = 'Minimizar la ventana (barra de tareas)'
         set_close = 'Cerrar ShutTimer al iniciar el temporizador'
-        tip_close = "El apagado programado sigue activo. Se ignora si una lista está en 'Antes del apagado' (la aplicación debe seguir abierta)."
+        tip_close = "El temporizador sigue activo para Apagar/Reiniciar. Se ignora con Suspender, Hibernar, Cerrar sesión, Bloquear, o si una lista está en 'Antes del apagado' (la aplicación debe seguir abierta)."
         err_shortcut = "No se pudo cambiar el acceso directo:`n{0}"
     }
     de = @{
-        head = 'PC herunterfahren in…'
-        settings = '⚙ Einstellungen'; custom = 'Eigene Zeit'; start = '▶  Start'; cancel = '✖  Herunterfahren abbrechen'
-        st_active = 'Herunterfahren um {0:HH:mm}   -   noch {1}:{2:00}:{3:00}'; st_now = 'Wird heruntergefahren…'; st_none = 'Kein Herunterfahren geplant'
-        tray_active = 'Herunterfahren um {0:HH:mm} (noch {1}:{2:00})'; balloon = 'Herunterfahren um {0:HH:mm}'
-        m_show = 'Fenster anzeigen'; m_cancel = 'Herunterfahren abbrechen'; m_quit = 'Beenden'
+        set_action = 'Aktion am Ende'
+        head_in = 'in…'
+        act_shutdown = 'Herunterfahren'; act_restart = 'Neu starten'; act_sleep = 'Energiesparmodus'; act_hibernate = 'Ruhezustand'; act_logoff = 'Abmelden'; act_lock = 'Sperren'
+        quit_q2 = "Diese Aktion (Energiesparmodus, Ruhezustand, Abmelden, Sperren) wird von ShutTimer ausgeführt: Beim Beenden wird sie nicht ausgeführt.`n`nBeenden?"; opt_launch = 'Beim Start von ShutTimer'
+        settings = '⚙ Einstellungen'; custom = 'Eigene Zeit'; start = '▶  Start'; cancel = '✖  Timer abbrechen'
+        st_active = '{0} um {1:HH:mm}   -   noch {2}:{3:00}:{4:00}'; st_now = 'Wird ausgeführt…'; st_none = 'Kein Timer aktiv'
+        tray_active = '{0} um {1:HH:mm} (noch {2}:{3:00})'; balloon = '{0} um {1:HH:mm}'
+        m_show = 'Fenster anzeigen'; m_cancel = 'Timer abbrechen'; m_quit = 'Beenden'
         quit_q = "Das Herunterfahren bleibt geplant, aber die Aktionen 'vor dem Herunterfahren' werden nicht mehr ausgeführt.`n`nBeenden?"
         err_shutdown = 'shutdown.exe hat den Code {0} zurückgegeben.'
         err_launch = "Start nicht möglich:`n{0}`n`n{1}"
@@ -191,15 +244,18 @@ $Strings = @{
         set_tray = 'In den Infobereich minimieren'
         set_minimize = 'Fenster minimieren (Taskleiste)'
         set_close = 'ShutTimer nach dem Start des Timers schließen'
-        tip_close = "Das geplante Herunterfahren bleibt aktiv. Wird ignoriert, wenn eine Liste auf 'Vor dem Herunterfahren' steht (die App muss geöffnet bleiben)."
+        tip_close = "Der Timer bleibt für Herunterfahren/Neu starten aktiv. Wird ignoriert bei Energiesparmodus, Ruhezustand, Abmelden, Sperren oder wenn eine Liste auf 'Vor dem Herunterfahren' steht (die App muss geöffnet bleiben)."
         err_shortcut = "Die Verknüpfung konnte nicht geändert werden:`n{0}"
     }
     it = @{
-        head = 'Spegni il PC tra…'
-        settings = '⚙ Impostazioni'; custom = 'Tempo personalizzato'; start = '▶  Avvia'; cancel = '✖  Annulla lo spegnimento'
-        st_active = 'Spegnimento alle {0:HH:mm}   -   mancano {1}:{2:00}:{3:00}'; st_now = 'Spegnimento in corso…'; st_none = 'Nessuno spegnimento programmato'
-        tray_active = 'Spegnimento alle {0:HH:mm} (mancano {1}:{2:00})'; balloon = 'Spegnimento alle {0:HH:mm}'
-        m_show = 'Mostra finestra'; m_cancel = 'Annulla lo spegnimento'; m_quit = 'Esci'
+        set_action = 'Azione alla fine'
+        head_in = 'tra…'
+        act_shutdown = 'Spegni'; act_restart = 'Riavvia'; act_sleep = 'Sospendi'; act_hibernate = 'Iberna'; act_logoff = 'Disconnetti'; act_lock = 'Blocca'
+        quit_q2 = "Questa azione (sospensione, ibernazione, disconnessione, blocco) è eseguita da ShutTimer: se esci, non verrà eseguita.`n`nUscire?"; opt_launch = "All'avvio di ShutTimer"
+        settings = '⚙ Impostazioni'; custom = 'Tempo personalizzato'; start = '▶  Avvia'; cancel = '✖  Annulla il timer'
+        st_active = '{0} alle {1:HH:mm}   -   mancano {2}:{3:00}:{4:00}'; st_now = 'In corso…'; st_none = 'Nessun timer attivo'
+        tray_active = '{0} alle {1:HH:mm} (mancano {2}:{3:00})'; balloon = '{0} alle {1:HH:mm}'
+        m_show = 'Mostra finestra'; m_cancel = 'Annulla il timer'; m_quit = 'Esci'
         quit_q = "Lo spegnimento resta programmato, ma le azioni 'prima dello spegnimento' non verranno più eseguite.`n`nUscire?"
         err_shutdown = 'shutdown.exe ha restituito il codice {0}.'
         err_launch = "Impossibile avviare:`n{0}`n`n{1}"
@@ -220,15 +276,18 @@ $Strings = @{
         set_tray = "Riduci nell'area di notifica"
         set_minimize = 'Riduci a icona la finestra (barra delle applicazioni)'
         set_close = "Chiudi ShutTimer dopo l'avvio del timer"
-        tip_close = "Lo spegnimento programmato resta attivo. Ignorato se una lista è impostata su 'Prima dello spegnimento' (l'app deve restare aperta)."
+        tip_close = "Il timer resta attivo per Spegni/Riavvia. Ignorato per Sospendi, Iberna, Disconnetti, Blocca, o se una lista è impostata su 'Prima dello spegnimento' (l'app deve restare aperta)."
         err_shortcut = "Impossibile modificare il collegamento:`n{0}"
     }
     pt = @{
-        head = 'Desligar o PC em…'
-        settings = '⚙ Configurações'; custom = 'Tempo personalizado'; start = '▶  Iniciar'; cancel = '✖  Cancelar o desligamento'
-        st_active = 'Desligamento às {0:HH:mm}   -   faltam {1}:{2:00}:{3:00}'; st_now = 'Desligando…'; st_none = 'Nenhum desligamento programado'
-        tray_active = 'Desligamento às {0:HH:mm} (faltam {1}:{2:00})'; balloon = 'Desligamento às {0:HH:mm}'
-        m_show = 'Mostrar janela'; m_cancel = 'Cancelar o desligamento'; m_quit = 'Sair'
+        set_action = 'Ação no final'
+        head_in = 'em…'
+        act_shutdown = 'Desligar'; act_restart = 'Reiniciar'; act_sleep = 'Suspender'; act_hibernate = 'Hibernar'; act_logoff = 'Encerrar sessão'; act_lock = 'Bloquear'
+        quit_q2 = "Esta ação (suspender, hibernar, encerrar sessão, bloquear) é executada pelo ShutTimer: se você sair, ela não será executada.`n`nSair?"; opt_launch = 'Ao iniciar o ShutTimer'
+        settings = '⚙ Configurações'; custom = 'Tempo personalizado'; start = '▶  Iniciar'; cancel = '✖  Cancelar o temporizador'
+        st_active = '{0} às {1:HH:mm}   -   faltam {2}:{3:00}:{4:00}'; st_now = 'Em andamento…'; st_none = 'Nenhum temporizador ativo'
+        tray_active = '{0} às {1:HH:mm} (faltam {2}:{3:00})'; balloon = '{0} às {1:HH:mm}'
+        m_show = 'Mostrar janela'; m_cancel = 'Cancelar o temporizador'; m_quit = 'Sair'
         quit_q = "O desligamento continua programado, mas as ações 'antes do desligamento' não serão mais executadas.`n`nSair?"
         err_shutdown = 'shutdown.exe retornou o código {0}.'
         err_launch = "Não foi possível iniciar:`n{0}`n`n{1}"
@@ -249,15 +308,18 @@ $Strings = @{
         set_tray = 'Minimizar para a bandeja do sistema'
         set_minimize = 'Minimizar a janela (barra de tarefas)'
         set_close = 'Fechar o ShutTimer após iniciar o temporizador'
-        tip_close = "O desligamento programado continua ativo. Ignorado se uma lista estiver em 'Antes do desligamento' (o aplicativo precisa ficar aberto)."
+        tip_close = "O temporizador continua ativo para Desligar/Reiniciar. Ignorado para Suspender, Hibernar, Encerrar sessão, Bloquear, ou se uma lista estiver em 'Antes do desligamento' (o aplicativo precisa ficar aberto)."
         err_shortcut = "Não foi possível alterar o atalho:`n{0}"
     }
     ru = @{
-        head = 'Выключить ПК через…'
-        settings = '⚙ Настройки'; custom = 'Своё время'; start = '▶  Старт'; cancel = '✖  Отменить выключение'
-        st_active = 'Выключение в {0:HH:mm}   -   осталось {1}:{2:00}:{3:00}'; st_now = 'Выключение…'; st_none = 'Выключение не запланировано'
-        tray_active = 'Выключение в {0:HH:mm} (осталось {1}:{2:00})'; balloon = 'Выключение в {0:HH:mm}'
-        m_show = 'Показать окно'; m_cancel = 'Отменить выключение'; m_quit = 'Выход'
+        set_action = 'Действие в конце'
+        head_in = 'через…'
+        act_shutdown = 'Выключить'; act_restart = 'Перезагрузить'; act_sleep = 'Спящий режим'; act_hibernate = 'Гибернация'; act_logoff = 'Выйти из системы'; act_lock = 'Заблокировать'
+        quit_q2 = "Это действие (спящий режим, гибернация, выход, блокировка) выполняет сам ShutTimer: если закрыть программу, оно не будет выполнено.`n`nВыйти?"; opt_launch = 'При запуске ShutTimer'
+        settings = '⚙ Настройки'; custom = 'Своё время'; start = '▶  Старт'; cancel = '✖  Отменить таймер'
+        st_active = '{0} в {1:HH:mm}   -   осталось {2}:{3:00}:{4:00}'; st_now = 'Выполняется…'; st_none = 'Таймер не запущен'
+        tray_active = '{0} в {1:HH:mm} (осталось {2}:{3:00})'; balloon = '{0} в {1:HH:mm}'
+        m_show = 'Показать окно'; m_cancel = 'Отменить таймер'; m_quit = 'Выход'
         quit_q = "Выключение останется запланированным, но действия «перед выключением» больше не будут выполняться.`n`nВыйти?"
         err_shutdown = 'shutdown.exe вернул код {0}.'
         err_launch = "Не удалось запустить:`n{0}`n`n{1}"
@@ -278,15 +340,18 @@ $Strings = @{
         set_tray = 'Сворачивать в системный трей'
         set_minimize = 'Сворачивать окно (на панель задач)'
         set_close = 'Закрывать ShutTimer после запуска таймера'
-        tip_close = "Запланированное выключение остаётся в силе. Игнорируется, если для списка выбрано «Перед выключением» (приложение должно оставаться открытым)."
+        tip_close = "Таймер остаётся активным для выключения и перезагрузки. Игнорируется для спящего режима, гибернации, выхода и блокировки, а также если для списка выбрано «Перед выключением» (приложение должно оставаться открытым)."
         err_shortcut = "Не удалось изменить ярлык:`n{0}"
     }
     ja = @{
-        head = 'PC をシャットダウンするまで…'
-        settings = '⚙ 設定'; custom = '時間を指定'; start = '▶  開始'; cancel = '✖  シャットダウンを取り消す'
-        st_active = '{0:HH:mm} にシャットダウン   -   残り {1}:{2:00}:{3:00}'; st_now = 'シャットダウン中…'; st_none = 'シャットダウンは予約されていません'
-        tray_active = '{0:HH:mm} にシャットダウン (残り {1}:{2:00})'; balloon = '{0:HH:mm} にシャットダウン'
-        m_show = 'ウィンドウを表示'; m_cancel = 'シャットダウンを取り消す'; m_quit = '終了'
+        set_action = '終了時の動作'
+        head_in = '後に…'
+        act_shutdown = 'シャットダウン'; act_restart = '再起動'; act_sleep = 'スリープ'; act_hibernate = '休止状態'; act_logoff = 'サインアウト'; act_lock = 'ロック'
+        quit_q2 = "この動作 (スリープ、休止状態、サインアウト、ロック) は ShutTimer が実行します。終了すると実行されません。`n`n終了しますか？"; opt_launch = 'ShutTimer 起動時'
+        settings = '⚙ 設定'; custom = '時間を指定'; start = '▶  開始'; cancel = '✖  タイマーを取り消す'
+        st_active = '{1:HH:mm} に{0}   -   残り {2}:{3:00}:{4:00}'; st_now = '実行中…'; st_none = 'タイマーは動作していません'
+        tray_active = '{1:HH:mm} に{0} (残り {2}:{3:00})'; balloon = '{1:HH:mm} に{0}'
+        m_show = 'ウィンドウを表示'; m_cancel = 'タイマーを取り消す'; m_quit = '終了'
         quit_q = "シャットダウンの予約は残りますが、「シャットダウン前」の動作は実行されなくなります。`n`n終了しますか？"
         err_shutdown = 'shutdown.exe がコード {0} を返しました。'
         err_launch = "起動できません:`n{0}`n`n{1}"
@@ -307,15 +372,18 @@ $Strings = @{
         set_tray = 'システムトレイに最小化'
         set_minimize = 'ウィンドウを最小化 (タスクバー)'
         set_close = 'タイマー開始後に ShutTimer を閉じる'
-        tip_close = "予約されたシャットダウンは有効なままです。リストが「シャットダウン前」の場合は無視されます (アプリを開いたままにする必要があります)。"
+        tip_close = "シャットダウン/再起動ではタイマーは有効なままです。スリープ、休止状態、サインアウト、ロックの場合、またはリストが「シャットダウン前」の場合は無視されます (アプリを開いたままにする必要があります)。"
         err_shortcut = "ショートカットを変更できません:`n{0}"
     }
     zh = @{
-        head = '多久后关闭电脑…'
-        settings = '⚙ 设置'; custom = '自定义时间'; start = '▶  开始'; cancel = '✖  取消关机'
-        st_active = '将于 {0:HH:mm} 关机   -   剩余 {1}:{2:00}:{3:00}'; st_now = '正在关机…'; st_none = '未设置关机'
-        tray_active = '将于 {0:HH:mm} 关机 (剩余 {1}:{2:00})'; balloon = '将于 {0:HH:mm} 关机'
-        m_show = '显示窗口'; m_cancel = '取消关机'; m_quit = '退出'
+        set_action = '结束时的操作'
+        head_in = '后…'
+        act_shutdown = '关机'; act_restart = '重启'; act_sleep = '睡眠'; act_hibernate = '休眠'; act_logoff = '注销'; act_lock = '锁定'
+        quit_q2 = "此操作 (睡眠、休眠、注销、锁定) 由 ShutTimer 执行：退出后将不会执行。`n`n确定退出吗？"; opt_launch = 'ShutTimer 启动时'
+        settings = '⚙ 设置'; custom = '自定义时间'; start = '▶  开始'; cancel = '✖  取消计时器'
+        st_active = '{0}于 {1:HH:mm}   -   剩余 {2}:{3:00}:{4:00}'; st_now = '正在执行…'; st_none = '没有正在运行的计时器'
+        tray_active = '{0}于 {1:HH:mm} (剩余 {2}:{3:00})'; balloon = '{0}于 {1:HH:mm}'
+        m_show = '显示窗口'; m_cancel = '取消计时器'; m_quit = '退出'
         quit_q = "关机计划仍然有效，但「关机前」的操作将不再执行。`n`n确定退出？"
         err_shutdown = 'shutdown.exe 返回代码 {0}。'
         err_launch = "无法启动:`n{0}`n`n{1}"
@@ -336,7 +404,7 @@ $Strings = @{
         set_tray = '最小化到系统托盘'
         set_minimize = '最小化窗口 (任务栏)'
         set_close = '计时器启动后关闭 ShutTimer'
-        tip_close = "已设定的关机计划仍然有效。如果某个列表设置为「关机前」，则此选项将被忽略（应用必须保持打开）。"
+        tip_close = "关机/重启时计时器保持有效。睡眠、休眠、注销、锁定，或某个列表设置为「关机前」时将被忽略（应用必须保持打开）。"
         err_shortcut = "无法更改快捷方式:`n{0}"
     }
 }
@@ -354,7 +422,10 @@ $DefaultPresets = @(40, 50, 80, 120, 240)   # the 5 preset buttons (editable in 
 
 # ============================== Config ==============================
 function Get-BootTime {
-    try { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { $null }
+    # Cheap path: creation time of the System process (no WMI / CIM assemblies loaded)
+    $t = [ShutNative]::BootTicks()
+    if ($t -gt 0) { return [datetime]::new($t) }
+    try { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { $null }   # fallback
 }
 
 function Save-Config {
@@ -367,6 +438,8 @@ function Save-Config {
 function Load-Config {
     $c = [pscustomobject]@{
         Minutes         = 80
+        Action          = 'shutdown'    # action chosen in the main window
+        ActiveAction    = 'shutdown'    # action of the timer currently running
         EndTicks        = [int64]0      # shutdown time (ticks), 0 = none scheduled
         BootTicks       = [int64]0      # boot time when the shutdown was scheduled
         ProgMode        = 1
@@ -385,6 +458,8 @@ function Load-Config {
         try {
             $j = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($j.Minutes)   { $c.Minutes   = [int]$j.Minutes }
+            if ($ActionKeys -contains [string]$j.Action)       { $c.Action       = [string]$j.Action }
+            if ($ActionKeys -contains [string]$j.ActiveAction) { $c.ActiveAction = [string]$j.ActiveAction }
             if ($j.EndTicks)  { $c.EndTicks  = [int64]$j.EndTicks }
             if ($j.BootTicks) { $c.BootTicks = [int64]$j.BootTicks }
             if ($null -ne $j.ProgMode) { $c.ProgMode = [int]$j.ProgMode }
@@ -408,6 +483,11 @@ function Load-Config {
 function Get-EndTime {
     if ($Cfg.EndTicks -gt 0) { [datetime]::new([int64]$Cfg.EndTicks) } else { $null }
 }
+
+$ActionKeys = @('shutdown', 'restart', 'sleep', 'hibernate', 'logoff', 'lock')
+function Get-ActionName([string]$k) { return (T "act_$k") }
+# Sleep, hibernate, sign out and lock have no Windows timer: ShutTimer itself must stay open and perform them
+function Test-AppAction([string]$k) { return [bool]($k -in @('sleep', 'hibernate', 'logoff', 'lock')) }
 
 function Test-Active {
     $e = Get-EndTime
@@ -493,6 +573,7 @@ if (-not $script:TrayIconBytes) { $script:TrayIconBytes = $script:AppIconBytes }
 
 $script:FormIcon = $null
 if ($script:AppIconBytes) { $script:FormIcon = New-IconFromBytes ([byte[]]$script:AppIconBytes) 32 32 'App icon' }
+$IconAppBase64 = $null; $IconTrayBase64 = $null   # no longer needed, free the memory
 
 # Writes the app icon next to the config (shortcuts need a file). Returns its path, or $null.
 function Save-IconFile {
@@ -516,10 +597,9 @@ function Format-Duration([int]$min) {
 function New-BaseForm($title, $w, $h) {
     $f = New-Object System.Windows.Forms.Form
     $f.Text = $title
-    $f.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $f.AutoScaleMode = 'Dpi'
+    $f.AutoScaleMode = 'None'   # scaling is done by S()
     $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-    $f.ClientSize = New-Object System.Drawing.Size($w, $h)
+    $f.ClientSize = New-Object System.Drawing.Size((S $w), (S $h))
     $f.StartPosition = 'CenterParent'
     $f.FormBorderStyle = 'FixedDialog'
     $f.MaximizeBox = $false
@@ -531,8 +611,8 @@ function New-BaseForm($title, $w, $h) {
 function New-Btn($text, $x, $y, $w, $h, $size = 10, $bold = $false) {
     $b = New-Object System.Windows.Forms.Button
     $b.Text = $text
-    $b.Location = New-Object System.Drawing.Point($x, $y)
-    $b.Size = New-Object System.Drawing.Size($w, $h)
+    $b.Location = New-Object System.Drawing.Point((S $x), (S $y))
+    $b.Size = New-Object System.Drawing.Size((S $w), (S $h))
     $style = if ($bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
     $b.Font = New-Object System.Drawing.Font('Segoe UI', $size, $style)
     $b.UseVisualStyleBackColor = $true
@@ -541,9 +621,10 @@ function New-Btn($text, $x, $y, $w, $h, $size = 10, $bold = $false) {
 
 function New-Label($text, $x, $y, $w, $h, $size = 10, $bold = $false) {
     $l = New-Object System.Windows.Forms.Label
+    $l.AutoSize = $false   # keep the size and the text alignment we set
     $l.Text = $text
-    $l.Location = New-Object System.Drawing.Point($x, $y)
-    $l.Size = New-Object System.Drawing.Size($w, $h)
+    $l.Location = New-Object System.Drawing.Point((S $x), (S $y))
+    $l.Size = New-Object System.Drawing.Size((S $w), (S $h))
     $l.TextAlign = 'MiddleCenter'
     $style = if ($bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
     $l.Font = New-Object System.Drawing.Font('Segoe UI', $size, $style)
@@ -553,10 +634,16 @@ function New-Label($text, $x, $y, $w, $h, $size = 10, $bold = $false) {
 function New-Check($text, $y, $checked) {
     $c = New-Object System.Windows.Forms.CheckBox
     $c.Text = $text
-    $c.Location = New-Object System.Drawing.Point(18, $y)
-    $c.Size = New-Object System.Drawing.Size(340, 28)
+    $c.Location = New-Object System.Drawing.Point((S 18), (S $y))
+    $c.Size = New-Object System.Drawing.Size((S 340), (S 28))
     $c.Checked = [bool]$checked
     $c
+}
+
+# Small text input box. Microsoft.VisualBasic is only loaded the first time it is needed.
+function Read-Input([string]$prompt, [string]$title) {
+    if (-not ('Microsoft.VisualBasic.Interaction' -as [type])) { Add-Type -AssemblyName Microsoft.VisualBasic }
+    return [Microsoft.VisualBasic.Interaction]::InputBox($prompt, $title, '')
 }
 
 function Show-Msg($text, $icon = 'Information') {
@@ -577,8 +664,8 @@ function Set-Dark($c) {
             param($s, $e)
             try {
                 $v = 1
-                [void][Native.Dwm]::DwmSetWindowAttribute($s.Handle, 20, [ref]$v, 4)
-                [void][Native.Dwm]::DwmSetWindowAttribute($s.Handle, 19, [ref]$v, 4)
+                [void][ShutNative]::DwmSetWindowAttribute($s.Handle, 20, [ref]$v, 4)
+                [void][ShutNative]::DwmSetWindowAttribute($s.Handle, 19, [ref]$v, 4)
             } catch {}
         })
         foreach ($ch in $c.Controls) { Set-Dark $ch }
@@ -635,7 +722,14 @@ function Stop-Shutdown {
 
 # True if a list is set to "before shutdown" and has entries: the app must then stay running
 function Test-NeedsApp {
-    return [bool](($Cfg.ProgMode -eq 2 -and $Cfg.Programs.Count -gt 0) -or ($Cfg.KillMode -eq 2 -and $Cfg.Kills.Count -gt 0))
+    return [bool](($Cfg.ProgMode -eq 2 -and $Cfg.Programs.Count -gt 0) -or ($Cfg.KillMode -eq 2 -and $Cfg.Kills.Count -gt 0) -or
+        ((Test-Active) -and (Test-AppAction $Cfg.ActiveAction)))
+}
+
+# Text of the "quit?" question (depends on why the app must stay open)
+function Get-QuitText {
+    if ((Test-Active) -and (Test-AppAction $Cfg.ActiveAction)) { return (T 'quit_q2') }
+    return (T 'quit_q')
 }
 
 # What happens to the window once the timer is started
@@ -647,7 +741,7 @@ function Invoke-AfterStart {
         return
     }
     if ($Cfg.MinToTray) {
-        $tray.ShowBalloonTip(3000, $AppName, ((T 'balloon') -f (Get-EndTime)), 'Info')
+        $tray.ShowBalloonTip(3000, $AppName, ((T 'balloon') -f (Get-ActionName $Cfg.ActiveAction), (Get-EndTime)), 'Info')
         $form.Hide()
     } elseif ($Cfg.MinimizeWindow) {
         $form.WindowState = 'Minimized'
@@ -659,11 +753,17 @@ function Start-Shutdown([int]$min) {
 
     Start-Process shutdown.exe -ArgumentList '/a' -WindowStyle Hidden -Wait
     $secs = $min * 60
-    $p = Start-Process shutdown.exe -ArgumentList '/s', '/t', "$secs" -WindowStyle Hidden -Wait -PassThru
-    if ($p.ExitCode -ne 0) {
-        Show-Msg ((T 'err_shutdown') -f $p.ExitCode) 'Error'
-        return
+    $action = $Cfg.Action
+    if (-not (Test-AppAction $action)) {
+        # Shut down / restart: the timer is handled by Windows (survives closing ShutTimer)
+        $flag = if ($action -eq 'restart') { '/r' } else { '/s' }
+        $p = Start-Process shutdown.exe -ArgumentList $flag, '/t', "$secs" -WindowStyle Hidden -Wait -PassThru
+        if ($p.ExitCode -ne 0) {
+            Show-Msg ((T 'err_shutdown') -f $p.ExitCode) 'Error'
+            return
+        }
     }
+    $Cfg.ActiveAction = $action
     $Cfg.Minutes  = $min
     $Cfg.EndTicks = (Get-Date).AddSeconds($secs).Ticks
     $b = Get-BootTime
@@ -680,12 +780,34 @@ function Start-Shutdown([int]$min) {
     Invoke-AfterStart
 }
 
-# Fires the "X min before shutdown" actions
+# Performs sleep / hibernate / sign out / lock when the timer ends (these have no Windows timer)
+function Complete-AppAction {
+    $action = $Cfg.ActiveAction
+    $late = ((Get-Date) - (Get-EndTime)).TotalSeconds
+    $Cfg.EndTicks = 0; $Cfg.BootTicks = 0
+    $script:firedProg = $false; $script:firedKill = $false
+    Save-Config
+    Update-Status
+    if ($late -gt 120) { return }   # far too late (e.g. the PC was asleep): do nothing
+    try {
+        switch ($action) {
+            'sleep'     { [void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) }
+            'hibernate' { Start-Process shutdown.exe -ArgumentList '/h' -WindowStyle Hidden }
+            'logoff'    { Start-Process shutdown.exe -ArgumentList '/l' -WindowStyle Hidden }
+            'lock'      { Start-Process rundll32.exe -ArgumentList 'user32.dll,LockWorkStation' -WindowStyle Hidden }
+        }
+    } catch {}
+}
+
+# Fires the "X min before shutdown" actions, and the end of timers handled by the app
 function Invoke-Scheduled {
     $end = Get-EndTime
     if (-not $end) { return }
     $rem = ($end - (Get-Date)).TotalSeconds
-    if ($rem -le 0) { return }
+    if ($rem -le 0) {
+        if (Test-AppAction $Cfg.ActiveAction) { Complete-AppAction }
+        return
+    }
     if ($Cfg.KillMode -eq 2 -and -not $script:firedKill -and $rem -le $Cfg.KillMin * 60) {
         $script:firedKill = $true; Invoke-Kills
     }
@@ -777,8 +899,10 @@ $form = New-BaseForm $AppName 440 384
 $form.StartPosition = 'CenterScreen'
 $form.MinimizeBox = $true
 
-$lblHead = New-Label (T 'head') 14 10 290 32 13 $true
+function Update-Header { $lblHead.Text = (Get-ActionName $Cfg.Action) + ' ' + (T 'head_in') }
+$lblHead = New-Label '' 14 10 290 32 13 $true
 $lblHead.TextAlign = 'MiddleLeft'
+Update-Header
 $form.Controls.Add($lblHead)
 
 $btnSettings = New-Btn (T 'settings') 306 12 120 28 9
@@ -815,8 +939,8 @@ $track.Maximum = [int]($MaxMinutes / 5)
 $track.TickFrequency = 12
 $track.SmallChange = 1
 $track.LargeChange = 3
-$track.Location = New-Object System.Drawing.Point(14, 186)
-$track.Size = New-Object System.Drawing.Size(412, 45)
+$track.Location = New-Object System.Drawing.Point((S 14), (S 186))
+$track.Size = New-Object System.Drawing.Size((S 412), (S 45))
 $v = [int][math]::Round($Cfg.Minutes / 5)
 $track.Value = [math]::Max(1, [math]::Min($track.Maximum, $v))
 $form.Controls.Add($track)
@@ -850,6 +974,7 @@ $tray = New-Object System.Windows.Forms.NotifyIcon
 $trayIcon = $null
 if ($script:TrayIconBytes) { $trayIcon = New-IconFromBytes ([byte[]]$script:TrayIconBytes) ([System.Windows.Forms.SystemInformation]::SmallIconSize.Width) ([System.Windows.Forms.SystemInformation]::SmallIconSize.Height) 'Tray icon' }
 $tray.Icon = if ($trayIcon) { $trayIcon } else { [System.Drawing.SystemIcons]::Application }
+$script:TrayIconBytes = $null
 $tray.Text = $AppName
 $tray.Visible = [bool]$Cfg.MinToTray
 
@@ -883,10 +1008,11 @@ function Update-Status {
     if ($end -and ($end -gt $now)) {
         $rem = $end - $now
         $h = [int][math]::Floor($rem.TotalHours)
-        $lblStatus.Text = ((T 'st_active') -f $end, $h, $rem.Minutes, $rem.Seconds)
+        $an = Get-ActionName $Cfg.ActiveAction
+        $lblStatus.Text = ((T 'st_active') -f $an, $end, $h, $rem.Minutes, $rem.Seconds)
         $btnCancel.Enabled = $true
         $miCancel.Enabled = $true
-        Set-TrayText ((T 'tray_active') -f $end, $h, $rem.Minutes)
+        Set-TrayText ((T 'tray_active') -f $an, $end, $h, $rem.Minutes)
     } elseif ($end) {
         $lblStatus.Text = T 'st_now'
         $btnCancel.Enabled = $false
@@ -902,7 +1028,7 @@ function Update-Status {
 
 # Re-applies the current language to the main window and the tray menu
 function Apply-Language {
-    $lblHead.Text = T 'head'
+    Update-Header
     $btnSettings.Text = T 'settings'
     $lblCustom.Text = T 'custom'
     $btnStart.Text = T 'start'
@@ -919,7 +1045,7 @@ $miShow.Add_Click({ Show-Main })
 $tray.Add_DoubleClick({ Show-Main })
 $miQuit.Add_Click({
     if (Test-Active) {
-        $r = [System.Windows.Forms.MessageBox]::Show((T 'quit_q'), (T 'm_quit'), 'YesNo', 'Question')
+        $r = [System.Windows.Forms.MessageBox]::Show((Get-QuitText), (T 'm_quit'), 'YesNo', 'Question')
         if ($r -ne 'Yes') { return }
     }
     $script:quitting = $true
@@ -930,15 +1056,15 @@ $miQuit.Add_Click({
 function Add-OptionRow($parent, $y, $modeProp, $minProp) {
     $cb = New-Object System.Windows.Forms.ComboBox
     $cb.DropDownStyle = 'DropDownList'
-    $cb.Items.AddRange(@((T 'opt_manual'), (T 'opt_start'), (T 'opt_before')))
-    $cb.Location = New-Object System.Drawing.Point(12, $y)
-    $cb.Size = New-Object System.Drawing.Size(230, 28)
+    $cb.Items.AddRange(@((T 'opt_manual'), (T 'opt_start'), (T 'opt_before'), (T 'opt_launch')))
+    $cb.Location = New-Object System.Drawing.Point((S 12), (S $y))
+    $cb.Size = New-Object System.Drawing.Size((S 230), (S 28))
 
     $nu = New-Object System.Windows.Forms.NumericUpDown
     $nu.Minimum = 1; $nu.Maximum = 600
     $nu.Value = [math]::Max(1, [math]::Min(600, [int]$Cfg.$minProp))
-    $nu.Location = New-Object System.Drawing.Point(250, $y)
-    $nu.Size = New-Object System.Drawing.Size(60, 28)
+    $nu.Location = New-Object System.Drawing.Point((S 250), (S $y))
+    $nu.Size = New-Object System.Drawing.Size((S 60), (S 28))
     $nu.Tag = $minProp
 
     $lb = New-Label (T 'opt_min') 316 $y 190 28 10
@@ -982,8 +1108,8 @@ function Show-Presets {
         $nu = New-Object System.Windows.Forms.NumericUpDown
         $nu.Minimum = 1; $nu.Maximum = $MaxMinutes; $nu.Increment = 5
         $nu.Value = [math]::Max(1, [math]::Min($MaxMinutes, [int]$Cfg.Presets[$k]))
-        $nu.Location = New-Object System.Drawing.Point(110, $y)
-        $nu.Size = New-Object System.Drawing.Size(90, 32)
+        $nu.Location = New-Object System.Drawing.Point((S 110), (S $y))
+        $nu.Size = New-Object System.Drawing.Size((S 90), (S 32))
         $lb = New-Label (Format-Duration ([int]$nu.Value)) 210 $y 130 32 11 $true
         $nu.Tag = $lb
         $nu.Add_ValueChanged({ param($s, $e) $s.Tag.Text = Format-Duration ([int]$s.Value) })
@@ -1008,6 +1134,7 @@ function Show-Presets {
         Update-PresetButtons
     }
     $f.Dispose()
+    [ShutNative]::TrimMemory()
 }
 
 # ============================== Programs / cmd window ==============================
@@ -1029,8 +1156,8 @@ function Show-Programs {
     $f = New-BaseForm (T 'pg_title') 520 350
 
     $script:lbProg = New-Object System.Windows.Forms.ListBox
-    $script:lbProg.Location = New-Object System.Drawing.Point(12, 12)
-    $script:lbProg.Size = New-Object System.Drawing.Size(496, 190)
+    $script:lbProg.Location = New-Object System.Drawing.Point((S 12), (S 12))
+    $script:lbProg.Size = New-Object System.Drawing.Size((S 496), (S 190))
     $script:lbProg.HorizontalScrollbar = $true
 
     $bAddProg = New-Btn (T 'pg_addprog') 12 252 190 38
@@ -1047,13 +1174,13 @@ function Show-Programs {
         $dlg.Filter = T 'pg_filter'
         $dlg.DereferenceLinks = $false   # keep .lnk files as they are
         if ($dlg.ShowDialog() -eq 'OK') {
-            $argLine = [Microsoft.VisualBasic.Interaction]::InputBox(((T 'pg_args') -f $dlg.FileName), (T 'args_t'), '')
+            $argLine = Read-Input ((T 'pg_args') -f $dlg.FileName) (T 'args_t')
             [void]$Cfg.Programs.Add([pscustomobject]@{ Type = 'prog'; Path = $dlg.FileName; Args = $argLine.Trim() })
             Save-Config; Update-ProgList
         }
     })
     $bAddCmd.Add_Click({
-        $c = [Microsoft.VisualBasic.Interaction]::InputBox((T 'pg_cmdq'), (T 'pg_cmdt'), '')
+        $c = Read-Input (T 'pg_cmdq') (T 'pg_cmdt')
         if ($c.Trim()) {
             [void]$Cfg.Programs.Add([pscustomobject]@{ Type = 'cmd'; Path = $c.Trim(); Args = '' })
             Save-Config; Update-ProgList
@@ -1072,6 +1199,7 @@ function Show-Programs {
     [void]$f.ShowDialog($script:owner)
     $f.Dispose()
     Update-Counts
+    [ShutNative]::TrimMemory()
 }
 
 # ============================== Taskkill window ==============================
@@ -1088,8 +1216,8 @@ function Show-Taskkill {
     $script:cbKill.AutoCompleteMode = 'SuggestAppend'
     $script:cbKill.AutoCompleteSource = 'ListItems'
     $script:cbKill.MaxDropDownItems = 15
-    $script:cbKill.Location = New-Object System.Drawing.Point(12, 12)
-    $script:cbKill.Size = New-Object System.Drawing.Size(340, 28)
+    $script:cbKill.Location = New-Object System.Drawing.Point((S 12), (S 12))
+    $script:cbKill.Size = New-Object System.Drawing.Size((S 340), (S 28))
     # Running processes, to pick from with the mouse
     $names = @(Get-Process | Select-Object -ExpandProperty Name -Unique | Sort-Object | ForEach-Object { "$_.exe" })
     $script:cbKill.Items.AddRange([object[]]$names)
@@ -1097,8 +1225,8 @@ function Show-Taskkill {
     $bAdd = New-Btn (T 'add') 360 10 88 32
 
     $script:lbKill = New-Object System.Windows.Forms.ListBox
-    $script:lbKill.Location = New-Object System.Drawing.Point(12, 52)
-    $script:lbKill.Size = New-Object System.Drawing.Size(436, 170)
+    $script:lbKill.Location = New-Object System.Drawing.Point((S 12), (S 52))
+    $script:lbKill.Size = New-Object System.Drawing.Size((S 436), (S 170))
 
     $bDel   = New-Btn (T 'delete') 12 276 120 40
     $bNow   = New-Btn (T 'kl_now') 138 276 190 40
@@ -1131,6 +1259,7 @@ function Show-Taskkill {
     [void]$f.ShowDialog($script:owner)
     $f.Dispose()
     Update-Counts
+    [ShutNative]::TrimMemory()
 }
 
 # ============================== Settings window ==============================
@@ -1143,7 +1272,7 @@ function Show-Settings {
     $prev = $script:owner
     do {
         $script:reopen = $false
-        $f = New-BaseForm (T 'set_title') 380 468
+        $f = New-BaseForm (T 'set_title') 380 460
 
         # Language selector
         $lbl = New-Label (T 'lang') 14 14 150 30 10
@@ -1151,27 +1280,43 @@ function Show-Settings {
         $cbL = New-Object System.Windows.Forms.ComboBox
         $cbL.DropDownStyle = 'DropDownList'
         $cbL.Items.AddRange([object[]]@($Languages.Values))
-        $cbL.Location = New-Object System.Drawing.Point(170, 14)
-        $cbL.Size = New-Object System.Drawing.Size(196, 30)
+        $cbL.Location = New-Object System.Drawing.Point((S 170), (S 14))
+        $cbL.Size = New-Object System.Drawing.Size((S 196), (S 30))
         $cbL.SelectedIndex = [math]::Max(0, [array]::IndexOf([string[]]@($Languages.Keys), [string]$Cfg.Lang))
 
-        $script:btnProg = New-Btn '' 14 58 352 46 10
-        $script:btnKill = New-Btn '' 14 112 352 46 10
-        $bPre = New-Btn (T 'set_pre') 14 166 352 46 10
+        # Action at the end of the timer
+        $lblA = New-Label (T 'set_action') 14 54 150 30 10
+        $lblA.TextAlign = 'MiddleLeft'
+        $cbA = New-Object System.Windows.Forms.ComboBox
+        $cbA.DropDownStyle = 'DropDownList'
+        foreach ($k in $ActionKeys) { [void]$cbA.Items.Add((Get-ActionName $k)) }
+        $cbA.Location = New-Object System.Drawing.Point((S 170), (S 54))
+        $cbA.Size = New-Object System.Drawing.Size((S 196), (S 30))
+        $cbA.SelectedIndex = [math]::Max(0, [array]::IndexOf($ActionKeys, $Cfg.Action))
+        $cbA.Add_SelectedIndexChanged({
+            param($s, $e)
+            $Cfg.Action = $ActionKeys[$s.SelectedIndex]
+            Save-Config
+            Update-Header
+        })
 
-        $script:chkAuto    = New-Check (T 'set_auto')     226 (Test-Autostart)
-        $script:chkMenu    = New-Check (T 'set_menu')     256 (Test-Path -LiteralPath $StartMenuLnk)
-        $script:chkDesktop = New-Check (T 'set_desktop')  286 (Test-Path -LiteralPath $DesktopLnk)
-        $script:chkTray    = New-Check (T 'set_tray')     316 $Cfg.MinToTray
-        $script:chkMin     = New-Check (T 'set_minimize') 346 $Cfg.MinimizeWindow
-        $script:chkClose   = New-Check (T 'set_close')    376 $Cfg.CloseAfterStart
+        $script:btnProg = New-Btn '' 14 92 352 42 10
+        $script:btnKill = New-Btn '' 14 140 352 42 10
+        $bPre = New-Btn (T 'set_pre') 14 188 352 42 10
+
+        $script:chkAuto    = New-Check (T 'set_auto')     242 (Test-Autostart)
+        $script:chkMenu    = New-Check (T 'set_menu')     270 (Test-Path -LiteralPath $StartMenuLnk)
+        $script:chkDesktop = New-Check (T 'set_desktop')  298 (Test-Path -LiteralPath $DesktopLnk)
+        $script:chkTray    = New-Check (T 'set_tray')     326 $Cfg.MinToTray
+        $script:chkMin     = New-Check (T 'set_minimize') 354 $Cfg.MinimizeWindow
+        $script:chkClose   = New-Check (T 'set_close')    382 $Cfg.CloseAfterStart
         $script:chkMin.Enabled = -not $Cfg.MinToTray      # only available when "minimize to tray" is off
 
         $tip = New-Object System.Windows.Forms.ToolTip
         $tip.AutoPopDelay = 15000
         $tip.SetToolTip($script:chkClose, (T 'tip_close'))
 
-        $bClose = New-Btn (T 'close') 266 416 100 40
+        $bClose = New-Btn (T 'close') 266 416 100 34
         $bClose.DialogResult = 'OK'
         $f.CancelButton = $bClose
 
@@ -1207,7 +1352,7 @@ function Show-Settings {
         $script:chkMin.Add_CheckedChanged({ $Cfg.MinimizeWindow = $script:chkMin.Checked; Save-Config })
         $script:chkClose.Add_CheckedChanged({ $Cfg.CloseAfterStart = $script:chkClose.Checked; Save-Config })
 
-        $f.Controls.AddRange(@($lbl, $cbL, $script:btnProg, $script:btnKill, $bPre,
+        $f.Controls.AddRange(@($lbl, $cbL, $lblA, $cbA, $script:btnProg, $script:btnKill, $bPre,
             $script:chkAuto, $script:chkMenu, $script:chkDesktop, $script:chkTray, $script:chkMin, $script:chkClose, $bClose))
         Update-Counts
         Set-Dark $f
@@ -1219,13 +1364,54 @@ function Show-Settings {
         $script:chkTray = $null; $script:chkMin = $null; $script:chkClose = $null
         $f.Dispose()
     } while ($script:reopen)
+    [ShutNative]::TrimMemory()
 }
 
 # ============================== Startup ==============================
+# The window is "shown" when it is visible and not minimized
+function Test-WindowShown { return [bool]($form.Visible -and $form.WindowState -ne 'Minimized') }
+
+# Tick every second while the window is shown. While hidden (tray / minimized) there is nothing to
+# redraw, so the timer sleeps up to 30 s, and wakes up exactly when a "before shutdown" action is due.
+function Update-TimerInterval {
+    if (Test-WindowShown) { $timer.Interval = 1000; return }
+    $ms = 30000.0
+    $end = Get-EndTime
+    if ($end) {
+        $rem = ($end - (Get-Date)).TotalSeconds
+        if (Test-AppAction $Cfg.ActiveAction) { $ms = [math]::Min($ms, $rem * 1000 + 300) }
+        if ($Cfg.ProgMode -eq 2 -and -not $script:firedProg) { $ms = [math]::Min($ms, ($rem - $Cfg.ProgMin * 60) * 1000 + 300) }
+        if ($Cfg.KillMode -eq 2 -and -not $script:firedKill) { $ms = [math]::Min($ms, ($rem - $Cfg.KillMin * 60) * 1000 + 300) }
+    }
+    $timer.Interval = [int][math]::Max(500, $ms)
+}
+
+# Called when the window is shown/hidden/minimized: adapts the timer and releases memory when it goes away
+$script:wasShown = $true
+function Sync-WindowState {
+    $shown = Test-WindowShown
+    if ($shown -eq $script:wasShown) { return }
+    $script:wasShown = $shown
+    Update-TimerInterval
+    if ($shown) { Update-Status } else { [ShutNative]::TrimMemory() }
+}
+
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
-$timer.Add_Tick({ Update-Status; Invoke-Scheduled })
+$timer.Add_Tick({
+    Invoke-Scheduled
+    Update-Status
+    Update-TimerInterval
+    if (-not (Test-WindowShown)) { [ShutNative]::TrimMemory() }
+})
 $timer.Start()
+$form.Add_VisibleChanged({ Sync-WindowState })
+$form.Add_Resize({ Sync-WindowState })
+
+# One-shot: a few seconds after startup, release the memory used by the initialization
+$trimOnce = New-Object System.Windows.Forms.Timer
+$trimOnce.Interval = 3000
+$trimOnce.Add_Tick({ param($s, $e) $s.Stop(); [ShutNative]::TrimMemory() })
 
 # Closing the window: goes to the tray if enabled; otherwise closes (asks first if a
 # "before shutdown" action is still pending, since it needs the app to stay open)
@@ -1239,7 +1425,7 @@ $form.Add_FormClosing({
         return
     }
     if (Test-NeedsApp) {
-        $r = [System.Windows.Forms.MessageBox]::Show((T 'quit_q'), (T 'm_quit'), 'YesNo', 'Question')
+        $r = [System.Windows.Forms.MessageBox]::Show((Get-QuitText), (T 'm_quit'), 'YesNo', 'Question')
         if ($r -ne 'Yes') { $e.Cancel = $true }
     }
 })
@@ -1259,14 +1445,19 @@ $btnStart.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(3
 # When relaunched with -WindowStyle Hidden, Windows applies "hidden" to the first window the process
 # shows, so the form would stay invisible (tray only). Showing it once more fixes that.
 $form.Add_Shown({
+    $trimOnce.Start()
     if ($Relaunched) {
-        [void][Native.Shw]::ShowWindow($form.Handle, 9)   # 9 = SW_RESTORE
+        [void][ShutNative]::ShowWindow($form.Handle, 9)   # 9 = SW_RESTORE
         [void]$form.Activate()
     }
 })
 if ($script:IconIssues.Count -gt 0) { Show-Msg ($script:IconIssues -join "`n`n") 'Warning' }
+# "When ShutTimer starts" lists (taskkill first, then programs)
+if ($Cfg.KillMode -eq 3) { Invoke-Kills }
+if ($Cfg.ProgMode -eq 3) { Start-Programs }
 [System.Windows.Forms.Application]::Run($form)
 
 $timer.Stop()
+$trimOnce.Stop()
 $tray.Visible = $false
 $tray.Dispose()
