@@ -2,7 +2,7 @@
 
 A tiny sleep timer for Windows: pick a time with one mouse click, and your PC shuts down when it's over. Made for watching a movie in bed without getting up (or grabbing the keyboard).
 
-![ShutTimer](img/ShutTimerPreview.png)
+![ShutTimer](docs/img/ShutTimerPreview.png)
 
 - **One click** on a preset time (40 min, 50 min, 1h20, 2h, 4h) starts the timer
 - **Custom time** with a slider, 100 % mouse-driven
@@ -31,21 +31,22 @@ That's it. No installation, no administrator rights.
 
 ## How to use it
 
-1. Click a time button, or move the slider and click **Start**.
-2. The window goes to the tray (next to the clock). Double-click the tray icon to bring it back.
-3. Changed your mind? Click **Cancel shutdown**.
+1. (Optional) In **Settings**, choose what happens at the end: shut down (default), restart, sleep, hibernate, sign out or lock.
+2. Click a time button, or move the slider and click **Start**.
+3. The window goes to the tray (next to the clock). Double-click the tray icon to bring it back.
+4. Changed your mind? Click **Cancel timer**.
 
 Open **Settings** to change the language, edit the preset times, manage your programs and Taskkill lists, add shortcuts, or start ShutTimer with Windows.
 
 ## Good to know
 
 - **Unsaved work is lost.** When the timer ends, Windows closes everything without asking (this is how `shutdown /t` works).
-- The shutdown is scheduled by Windows itself, so it still happens if you close ShutTimer.
+- Shut down and restart are scheduled by Windows itself, so they still happen if you close ShutTimer. Sleep, hibernate, sign out and lock are done by ShutTimer: **keep it open** (the tray is fine).
 - Windows 10 and 11, Windows PowerShell 5.1 (already included).
 
 ## How it was made
 
-ShutTimer was designed, directed and tested by BigBlow_, but **the code was written by an AI**: [Claude Sonnet 5.5](https://www.anthropic.com/claude) (Anthropic). The author described what he wanted, the AI wrote the PowerShell script, and the author ran each version on his own PC and reported the bugs until it worked. This README and the documentation were also written by the AI.
+ShutTimer was designed, directed and tested by its author, but **the code was written by an AI**: [Claude Sonnet 5.5](https://www.anthropic.com/claude) (Anthropic). The author described what he wanted, the AI wrote the PowerShell script, and the author ran each version on his own PC and reported the bugs until it worked. This README and the documentation were also written by the AI.
 
 Please keep in mind:
 
@@ -56,4 +57,4 @@ Please keep in mind:
 
 ## Documentation
 
-Everything else (registry entries, files created, config format, icons, troubleshooting, uninstall) is in **[DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
+Everything else (registry entries, files created, config format, icons, troubleshooting, uninstall) is in **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
