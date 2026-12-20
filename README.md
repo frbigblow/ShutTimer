@@ -56,4 +56,4 @@ Please keep in mind:
 
 ## Documentation
 
-Everything else (registry entries, files created, config format, icons, troubleshooting, uninstall) is in **[DOCUMENTATION.md](DOCUMENTATION.md)**.
+Everything else (registry entries, files created, config format, icons, troubleshooting, uninstall) is in **[DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
