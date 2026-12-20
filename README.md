@@ -43,6 +43,7 @@ Open **Settings** to change the language, edit the preset times, manage your pro
 - **Unsaved work is lost.** When the timer ends, Windows closes everything without asking (this is how `shutdown /t` works).
 - Shut down and restart are scheduled by Windows itself, so they still happen if you close ShutTimer. Sleep, hibernate, sign out and lock are done by ShutTimer: **keep it open** (the tray is fine).
 - Windows 10 and 11, Windows PowerShell 5.1 (already included).
+- Optional update check (off by default): tick it in Settings, or press **Check**, to be told when a new release is published on GitHub. You can then update automatically (it downloads the matching `.ps1` or `.exe` and restarts) or open the GitHub page. It is the only thing that uses the internet.
 
 ## How it was made
 
