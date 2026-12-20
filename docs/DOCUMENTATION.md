@@ -103,8 +103,10 @@ The `.exe` is the same script compiled with [ps2exe](https://github.com/MScholte
 
 ```powershell
 Install-Module ps2exe -Scope CurrentUser
-Invoke-ps2exe .\ShutTimer.ps1 .\ShutTimer.exe -noConsole -STA -iconFile .\app.ico
+Invoke-ps2exe .\ShutTimer.ps1 .\ShutTimer.exe -noConsole -STA -iconFile .\app.ico -title ShutTimer -product ShutTimer -company frbigblow -version 1.2.0 -copyright "frbigblow"
 ```
+
+The last four options fill the file properties of the `.exe` (right-click > Properties > Details). A `.ps1` file cannot have such properties in Windows, so the version, author and GitHub link are written in the header comment of the script.
 
 - `-noConsole` is required (no black window).
 - `-STA` is required: without it, the file picker of the Programs list can crash.
@@ -146,6 +148,8 @@ Clicking a time while a shutdown is already scheduled **replaces** it with the n
 |---|---|
 | **Language** | 9 languages. Applied immediately; the window reopens in the new language. |
 | **Action at the end** | Shut down, Restart, Sleep, Hibernate, Sign out or Lock (see section 1). Remembered; applies to the next timer. |
+| **Check for updates at startup** | Off by default. When ticked, ShutTimer checks the latest GitHub release each time it starts and opens the update window if a newer version exists (see 6.8). |
+| **Check** (same line) | Checks right now and always opens the update window with the result (new version, up to date, or error). |
 | **Programs / cmd (n)...** | The list of programs and commands (see 5.3). |
 | **Taskkill (n)...** | The list of processes to close (see 5.4). |
 | **Edit preset times...** | Change the 5 preset buttons (5.5). |
@@ -255,6 +259,24 @@ ShutTimer is a PowerShell program, so most of its memory is the PowerShell and .
 
 Trimming reduces the number Task Manager shows in the *Memory* column (the working set). Windows brings back the few pages the program needs when it wakes up, so the figure grows a little again over time; it does not reduce the memory the runtime reserves (see "Private bytes" in Resource Monitor). Going far below this level would require rewriting ShutTimer in a compiled language (C#, Rust...) instead of PowerShell.
 
+### 6.8 Update check and automatic update
+
+**Check.** ShutTimer asks `https://api.github.com/repos/frbigblow/ShutTimer/releases/latest` and compares the release tag (`v1.2.0` or `1.2.0`) with its own version. This happens only at startup if the option is ticked, or when you press **Check** in Settings. The request is asynchronous with a 10 second timeout.
+
+**Update window.** At startup it only appears when a newer version exists. With the **Check** button it always appears, showing "new version", "up to date" or an error. When a newer version exists it has two buttons:
+
+- **Automatic update**: downloads the right file for how you run ShutTimer, replaces itself and restarts.
+  - Running the `.ps1`: it downloads the release asset named exactly `ShutTimer.ps1`.
+  - Running the `.exe`: it downloads the release asset named exactly `ShutTimer.exe`. The running exe cannot overwrite itself, so a hidden PowerShell helper waits for ShutTimer to close, swaps the file, then starts the new one.
+  - If the asset is not in the release, the window shows an error and nothing changes.
+  - If the release also contains `ShutTimer.ps1.sha256` / `ShutTimer.exe.sha256` (first word = SHA-256 hash), the download is verified against it.
+  - The download is checked before anything is replaced (`.ps1`: must parse without syntax errors; `.exe`: must look like a Windows executable). The previous file is kept as `<name>.bak` (for example `ShutTimer.ps1.bak`).
+  - The new file is first saved next to the current one as `<name>.new`, so the folder must be writable without administrator rights.
+  - After the restart, a message confirms the new version. The "When ShutTimer starts" lists are **not** replayed after an update. A running timer is not lost (see 6.3).
+- **Manual update**: opens the release page on GitHub.
+
+**For the maintainer.** Attach `ShutTimer.ps1` and `ShutTimer.exe` (these exact names) to every GitHub release, and name the tag after the version (`v1.2.0`). Keep `$Version` in the script equal to the tag.
+
 ## 7. Everything ShutTimer writes to your system
 
 | Where | What | When | How to remove |
@@ -265,7 +287,7 @@ Trimming reduces the number Task Manager shows in the *Memory* column (the worki
 | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\ShutTimer.lnk` | Start menu shortcut | "Add to Start menu" ticked | Untick it, or delete the file |
 | `<Desktop>\ShutTimer.lnk` | Desktop shortcut | "Desktop shortcut" ticked | Untick it, or delete the file |
 
-Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows`, no network access. The only other files are the temporary files that PowerShell's `Add-Type` creates in `%TEMP%` when it compiles ShutTimer's small native helper at startup (a standard PowerShell behavior, also true for the `.exe`).
+Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows`, and no network access unless you enable the update check (section 14). The only other files are the temporary files that PowerShell's `Add-Type` creates in `%TEMP%` when it compiles ShutTimer's small native helper at startup (a standard PowerShell behavior, also true for the `.exe`).
 
 `<Desktop>` is your real desktop folder as reported by Windows (it can be inside OneDrive).
 
@@ -336,6 +358,8 @@ Existing shortcuts are rewritten at each startup (to follow a moved file and a c
 | `taskkill.exe /F /T /IM "<name>"` | One call per process in the Taskkill list. `/F` forces, `/T` also kills child processes |
 | `cmd.exe /c "<command>"` | Entries of type "cmd command" |
 | `Start-Process <file> [arguments]` | Entries of type "App or file" |
+| `System.Net.WebClient` (.NET) | GitHub API request for the update check, and download of the update, only if enabled or requested |
+| `powershell.exe -EncodedCommand ...` | Hidden helper that swaps the `.exe` file after an automatic update of the compiled version |
 | `Get-CimInstance Win32_OperatingSystem` | Fallback only, to read the last boot time if the lightweight method fails |
 
 Native calls (Windows API), all compiled once at startup in one small helper class: `SetProcessDPIAware` (sharp display on scaled screens), `DwmSetWindowAttribute` (dark title bar), `ShowWindow` (show the window after a hidden relaunch), `SetProcessWorkingSetSize` (release memory, see 6.7), and `OpenProcess` / `GetProcessTimes` / `CloseHandle` (read the boot time).
@@ -362,6 +386,7 @@ Native calls (Windows API), all compiled once at startup in one small helper cla
   "MinToTray": true,
   "MinimizeWindow": false,
   "CloseAfterStart": false,
+  "CheckUpdates": false,
   "Programs": [
     { "Type": "prog", "Path": "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe", "Args": "--fullscreen" },
     { "Type": "cmd", "Path": "echo hello", "Args": "" }
@@ -383,6 +408,7 @@ Native calls (Windows API), all compiled once at startup in one small helper cla
 | `Lang` | `fr`, `en`, `es`, `de`, `it`, `pt`, `ru`, `ja` or `zh` |
 | `MinToTray` | Minimize to the tray after starting a timer (default `true`) |
 | `MinimizeWindow` | Minimize to the taskbar after starting (used when `MinToTray` is `false`) |
+| `CheckUpdates` | `true` to check GitHub for a newer release at startup (default `false`) |
 | `CloseAfterStart` | Close the app after starting (ignored if a "before shutdown" action is pending) |
 | `Programs[].Type` | `prog` (app or file) or `cmd` (command line) |
 | `Programs[].Path` | File path, or the command line for `cmd` |
@@ -447,7 +473,8 @@ Keep `{0}`, `{1}`... and `` `n `` as they are. Do not use typographic quotes (cu
 
 ## 14. Security and privacy
 
-- No network access, no telemetry, no update check.
+- No telemetry. **Update check: off by default.** If you tick *Check for updates at startup* (or press **Check** in Settings), ShutTimer makes one HTTPS request to the GitHub API (`https://api.github.com/repos/frbigblow/ShutTimer/releases/latest`), sending only a `User-Agent` header (`ShutTimer/<version>`). Nothing is downloaded unless you click **Automatic update**, which downloads `ShutTimer.ps1` or `ShutTimer.exe` from the release (only `https://github.com/` links are accepted) and replaces the current file (see 6.8). Apart from that, there is no network access.
+- Automatic update runs code downloaded from the GitHub repository. Its safety is that of the repository and the account that publishes the releases (use two-factor authentication). The optional `.sha256` check only detects a corrupted download, not a malicious release. If in doubt, use **Manual update**.
 - No administrator rights requested; it only writes to your user profile and `HKEY_CURRENT_USER`.
 - `-ExecutionPolicy Bypass` is only used for the ShutTimer process started by its own autostart entry and shortcuts. The system execution policy is not modified.
 - You choose what the Programs and Taskkill lists run. They are executed with your own rights.
@@ -508,7 +535,7 @@ In the interest of transparency:
 - **Authorship.** The ideas, the feature list, the design choices and all the testing come from the author. The source code of `ShutTimer.ps1` was **written by an AI, Claude Sonnet 5.5 (Anthropic)**, in a chat conversation. This documentation and the README were written the same way.
 - **Process.** The author described the tool he wanted (a mouse-only shutdown timer for his bedroom PC) and then asked for changes step by step: preset buttons, a custom time slider, program and taskkill lists, tray, dark theme, languages, shortcuts, icons, `.exe` support. After every change he ran the script on his own PC and reported errors and visual problems, and the AI corrected the code.
 - **Testing.** The AI had no Windows or PowerShell available in its environment: it wrote the code **without being able to run it**. Every bug found (for example a hidden window after the relaunch, or typographic quotes breaking the Chinese strings) was found by the author running the script. The tool was tested on Windows 10; Windows 11 and PowerShell 7 have not been tested by the author.
-- **Review.** The code has not been audited by a security professional. It is intentionally a single readable file with no dependency and no network access, so that anyone can check what it does. Section 7 to 10 list everything it writes and runs.
+- **Review.** The code has not been audited by a security professional. It is intentionally a single readable file with no dependency and no network access by default, so that anyone can check what it does. Section 7 to 10 list everything it writes and runs.
 - **Translations.** The nine languages were written by the AI. They are meant for short interface labels and have not been reviewed by native speakers, so some wording may sound unnatural. Corrections are welcome.
 - **Assets.** The icons are the author's own work and are not part of the generated code (you paste your own base64 icons, see section 12).
 
