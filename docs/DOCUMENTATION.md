@@ -38,10 +38,12 @@ shutdown.exe /s /t <seconds>
 This is the key design point: the countdown lives inside Windows, not inside ShutTimer. So:
 
 - Closing ShutTimer (window, tray, `.exe` closed, script ended) **does not cancel** the shutdown.
-- Cancelling is done with `shutdown.exe /a`, which ShutTimer calls when you press **Cancel shutdown**.
+- Cancelling is done with `shutdown.exe /a`, which ShutTimer calls when you press **Cancel timer**.
 - ShutTimer saves the planned shutdown time in its config file, so when you reopen it, the countdown shows up again.
 
-What ShutTimer itself needs to stay running for: the optional **"Before shutdown"** actions (see 6.4), the tray icon, and the live countdown display.
+**Other actions.** The **Action at the end** drop-down in Settings chooses what happens at the end: *Shut down*, *Restart*, *Sleep*, *Hibernate*, *Sign out* or *Lock*. Only the first two can be delegated to Windows (`shutdown.exe /s` or `/r`, same behavior as above). Windows has no timer for the other four, so ShutTimer counts the time itself and performs the action when the time is reached: **the app must stay open** (tray is fine) until then. If you quit it, the action is not performed. If the end time is more than 2 minutes in the past when ShutTimer notices (for example the PC was asleep), the timer is simply cleared and nothing is done.
+
+What ShutTimer itself needs to stay running for: the Sleep / Hibernate / Sign out / Lock actions, the optional **"Before shutdown"** actions (see 6.4), the tray icon, and the live countdown display.
 
 ## 2. Requirements
 
@@ -131,8 +133,9 @@ In `.exe` mode:
 | **Custom time slider** | 5 minutes to 8 hours, in 5 minute steps. The last value is remembered. |
 | **- 5 min / + 5 min** | Fine adjustment of the slider. |
 | **Start** | Starts the timer with the slider value. |
-| **Status line** | "Shutdown at HH:mm - H:MM:SS left", refreshed every second. |
-| **Cancel shutdown** | Runs `shutdown /a`. Enabled only when a shutdown is scheduled. |
+| **Header** | Shows the chosen action, for example "Shut down in…". The action itself is chosen in **Settings**. |
+| **Status line** | "<Action> at HH:mm - H:MM:SS left", refreshed every second while the window is shown. |
+| **Cancel timer** | Runs `shutdown /a` and clears the saved end time. Enabled only when a timer is running. |
 | **Settings** | Opens the Settings window. |
 
 Clicking a time while a shutdown is already scheduled **replaces** it with the new duration.
@@ -142,6 +145,7 @@ Clicking a time while a shutdown is already scheduled **replaces** it with the n
 | Item | Description |
 |---|---|
 | **Language** | 9 languages. Applied immediately; the window reopens in the new language. |
+| **Action at the end** | Shut down, Restart, Sleep, Hibernate, Sign out or Lock (see section 1). Remembered; applies to the next timer. |
 | **Programs / cmd (n)...** | The list of programs and commands (see 5.3). |
 | **Taskkill (n)...** | The list of processes to close (see 5.4). |
 | **Edit preset times...** | Change the 5 preset buttons (5.5). |
@@ -184,7 +188,7 @@ The interface is always dark. The title bar is dark on Windows 10 1809+ and Wind
 For a duration of *N* minutes, ShutTimer:
 
 1. Runs `shutdown.exe /a` (cancels any pending shutdown, **including one scheduled by another tool**).
-2. Runs `shutdown.exe /s /t <N x 60>`. If it returns an error code, a message shows the code and nothing else happens.
+2. For Shut down / Restart, runs `shutdown.exe /s /t <N x 60>` (or `/r`). For the other actions nothing is sent to Windows: ShutTimer keeps the end time and acts itself. If it returns an error code, a message shows the code and nothing else happens.
 3. Saves the end time and the Windows boot time in the config file.
 4. If **no timer was active before**, runs the lists set to *When the timer starts* (Taskkill first, then Programs).
 5. Applies the window options (6.5).
@@ -195,7 +199,7 @@ Because of step 4, changing the duration of a running timer does not relaunch yo
 
 ### 6.2 Cancelling
 
-**Cancel shutdown** (window or tray menu) runs `shutdown.exe /a` and clears the saved end time.
+**Cancel timer** (window or tray menu) runs `shutdown.exe /a` and clears the saved end time.
 
 ### 6.3 Reopening ShutTimer during a countdown
 
@@ -205,15 +209,16 @@ At startup the saved end time is checked:
 - If the Windows boot time changed since the timer was started (the PC rebooted, so the scheduled shutdown no longer exists), it is discarded.
 - Otherwise the countdown is displayed again.
 
-The boot time is read with `Get-CimInstance Win32_OperatingSystem` (`LastBootUpTime`), which needs no special rights.
+The boot time is the creation time of the Windows **System process** (PID 4), read with a lightweight Windows API call that needs no special rights. If that call is unavailable, ShutTimer falls back to `Get-CimInstance Win32_OperatingSystem` (`LastBootUpTime`).
 
-### 6.4 Lists and their three modes
+### 6.4 Lists and their four modes
 
 | Mode | When the list runs |
 |---|---|
 | Manual only | Never automatically. Use the **Run now / Kill now** buttons. |
 | When the timer starts | Once, when a timer starts and no timer was active before. |
-| Before shutdown | Once, N minutes before the shutdown time. Checked every second while ShutTimer runs. |
+| When ShutTimer starts | Once, each time ShutTimer is launched (including when it starts with Windows). Taskkill runs first, then Programs. Nothing to do with the timer. |
+| Before shutdown | Once, N minutes before the shutdown time. Checked every second while the window is shown; while it is hidden, the check sleeps up to 30 s but wakes up exactly when an action is due. |
 
 Defaults: Programs = *When the timer starts*, Taskkill = *Manual only*. If both lists fire at the same moment, Taskkill runs before Programs.
 
@@ -236,7 +241,19 @@ In this order:
 - A timer is running, **tray is off**, and a "before shutdown" action is pending -> a confirmation asks if you really want to quit (the shutdown stays, the pending action is lost).
 - Otherwise it simply closes.
 
-The tray menu has **Show window**, **Cancel shutdown** and **Quit**. Double-clicking the tray icon shows the window.
+The tray menu has **Show window**, **Cancel timer** and **Quit**. Double-clicking the tray icon shows the window.
+
+### 6.7 Memory usage
+
+ShutTimer is a PowerShell program, so most of its memory is the PowerShell and .NET runtime itself (roughly 30 to 40 MB before any optimization). The script keeps its own footprint low:
+
+- **One compile only.** All native helpers are compiled in a single `Add-Type` call (a compile costs memory).
+- **No WMI at startup.** The boot time is read with a direct API call instead of loading the CIM/WMI libraries.
+- **Lazy loading.** `Microsoft.VisualBasic` (used only for the small text boxes) is loaded the first time it is needed.
+- **Sleeping timer.** While the window is hidden (tray) or minimized, nothing is redrawn and the timer wakes up at most every 30 s (earlier only if a "before shutdown" action is due).
+- **Working set trimming.** The memory is released (garbage collection, then the working set is trimmed with `SetProcessWorkingSetSize`) a few seconds after startup, when the window goes to the tray or is minimized, after each tick while hidden, and when a settings window is closed.
+
+Trimming reduces the number Task Manager shows in the *Memory* column (the working set). Windows brings back the few pages the program needs when it wakes up, so the figure grows a little again over time; it does not reduce the memory the runtime reserves (see "Private bytes" in Resource Monitor). Going far below this level would require rewriting ShutTimer in a compiled language (C#, Rust...) instead of PowerShell.
 
 ## 7. Everything ShutTimer writes to your system
 
@@ -248,7 +265,7 @@ The tray menu has **Show window**, **Cancel shutdown** and **Quit**. Double-clic
 | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\ShutTimer.lnk` | Start menu shortcut | "Add to Start menu" ticked | Untick it, or delete the file |
 | `<Desktop>\ShutTimer.lnk` | Desktop shortcut | "Desktop shortcut" ticked | Untick it, or delete the file |
 
-Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows`, no temporary files, no network access.
+Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows`, no network access. The only other files are the temporary files that PowerShell's `Add-Type` creates in `%TEMP%` when it compiles ShutTimer's small native helper at startup (a standard PowerShell behavior, also true for the `.exe`).
 
 `<Desktop>` is your real desktop folder as reported by Windows (it can be inside OneDrive).
 
@@ -310,13 +327,18 @@ Existing shortcuts are rewritten at each startup (to follow a moved file and a c
 | Command | Purpose |
 |---|---|
 | `shutdown.exe /s /t <seconds>` | Schedule the shutdown |
+| `shutdown.exe /r /t <seconds>` | Schedule a restart |
+| `shutdown.exe /h` | Hibernate (when the timer ends, run by ShutTimer) |
+| `shutdown.exe /l` | Sign out (when the timer ends, run by ShutTimer) |
+| `rundll32.exe user32.dll,LockWorkStation` | Lock the session (when the timer ends) |
+| `Application.SetSuspendState` (.NET) | Sleep (when the timer ends) |
 | `shutdown.exe /a` | Cancel a pending shutdown (also called before each new one) |
 | `taskkill.exe /F /T /IM "<name>"` | One call per process in the Taskkill list. `/F` forces, `/T` also kills child processes |
 | `cmd.exe /c "<command>"` | Entries of type "cmd command" |
 | `Start-Process <file> [arguments]` | Entries of type "App or file" |
-| `Get-CimInstance Win32_OperatingSystem` | Read the last boot time |
+| `Get-CimInstance Win32_OperatingSystem` | Fallback only, to read the last boot time if the lightweight method fails |
 
-Native calls (Windows API): `SetProcessDPIAware` (sharp display on scaled screens), `DwmSetWindowAttribute` (dark title bar), `ShowWindow` (show the window after a hidden relaunch).
+Native calls (Windows API), all compiled once at startup in one small helper class: `SetProcessDPIAware` (sharp display on scaled screens), `DwmSetWindowAttribute` (dark title bar), `ShowWindow` (show the window after a hidden relaunch), `SetProcessWorkingSetSize` (release memory, see 6.7), and `OpenProcess` / `GetProcessTimes` / `CloseHandle` (read the boot time).
 
 `shutdown.exe`, `taskkill.exe` and `cmd.exe` are launched by name and resolved by Windows from the system folders.
 
@@ -331,6 +353,8 @@ Native calls (Windows API): `SetProcessDPIAware` (sharp display on scaled screen
   "BootTicks": 0,
   "ProgMode": 1,
   "ProgMin": 1,
+  "Action": "shutdown",
+  "ActiveAction": "shutdown",
   "KillMode": 0,
   "KillMin": 1,
   "Presets": [40, 50, 80, 120, 240],
@@ -351,7 +375,9 @@ Native calls (Windows API): `SetProcessDPIAware` (sharp display on scaled screen
 | `Minutes` | Last selected custom duration (5-minute steps) |
 | `EndTicks` | Planned shutdown time, as .NET ticks of local time. `0` = nothing scheduled |
 | `BootTicks` | Windows boot time (ticks) when the timer started, to detect a reboot |
-| `ProgMode` / `KillMode` | `0` manual only, `1` when the timer starts, `2` before shutdown |
+| `Action` | Action selected in the main window: `shutdown`, `restart`, `sleep`, `hibernate`, `logoff` or `lock` |
+| `ActiveAction` | Action of the timer currently running (same values) |
+| `ProgMode` / `KillMode` | `0` manual only, `1` when the timer starts, `2` before shutdown, `3` when ShutTimer starts |
 | `ProgMin` / `KillMin` | Minutes before the shutdown for mode `2` (1-600) |
 | `Presets` | The 5 preset durations in minutes |
 | `Lang` | `fr`, `en`, `es`, `de`, `it`, `pt`, `ru`, `ja` or `zh` |
@@ -469,8 +495,10 @@ Remove-Item "$env:APPDATA\ArretPC" -Recurse -ErrorAction SilentlyContinue
 - The slider goes up to 8 hours. To change it, edit `$MaxMinutes` at the top of the script (preset times use the same limit).
 - No protection against launching ShutTimer twice: two copies would each show a tray icon (they share the same Windows shutdown timer and config file).
 - The shutdown always uses Windows' forced mode (see 6.1). There is no option to let applications ask to save.
-- Actions in *Before shutdown* mode need ShutTimer to stay open until that moment.
+- Actions in *Before shutdown* mode need ShutTimer to stay open until that moment. The same applies to the Sleep, Hibernate, Sign out and Lock actions.
+- Hibernate only works if hibernation is enabled in Windows (`powercfg /h on`).
 - The dark theme cannot be turned off.
+- Display scaling (125 %, 150 %, 175 %...) is handled by the script itself using the Windows system scale. It follows the scale of the primary setup but is not "per-monitor": on a second screen with a different scale, Windows stretches the window.
 - Designed for Windows 10 and 11 with Windows PowerShell 5.1. PowerShell 7 has not been tested.
 
 ## 18. How this project was made
