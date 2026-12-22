@@ -4,12 +4,13 @@ This document describes exactly what ShutTimer does on your system: how it runs,
 
 ## Table of contents
 
+0. [Installation and getting started](#0-installation-and-getting-started)
 1. [How it works](#1-how-it-works)
 2. [Requirements](#2-requirements)
 3. [Running the PowerShell script](#3-running-the-powershell-script)
 4. [Running the .exe and building it yourself](#4-running-the-exe-and-building-it-yourself)
 5. [User interface reference](#5-user-interface-reference)
-6. [Behavior in detail](#6-behavior-in-detail)
+6. [Behavior in detail](#6-behavior-in-detail) (including first launch, 6.9)
 7. [Everything ShutTimer writes to your system](#7-everything-shuttimer-writes-to-your-system)
 8. [Registry](#8-registry)
 9. [Shortcuts](#9-shortcuts)
@@ -22,6 +23,55 @@ This document describes exactly what ShutTimer does on your system: how it runs,
 16. [Troubleshooting](#16-troubleshooting)
 17. [Limitations](#17-limitations)
 18. [How this project was made](#18-how-this-project-was-made)
+
+---
+
+## 0. Installation and getting started
+
+ShutTimer has **no installer**. You download one file, run it, and on the first launch it asks where to keep itself.
+
+### 0.1 Choose your version
+
+| Version | File | Good for |
+|---|---|---|
+| Script | `ShutTimer.ps1` | Readable source, no antivirus false positive. Needs Windows PowerShell 5.1 (already in Windows 10/11). |
+| Program | `ShutTimer.exe` | Double-click and go. SmartScreen or an antivirus may warn (see 4.1). |
+
+Both are on the [Releases page](https://github.com/frbigblow/ShutTimer/releases/latest) and behave the same.
+
+### 0.2 Step by step
+
+1. **Download** `ShutTimer.ps1` or `ShutTimer.exe` from the latest release.
+2. **Put it in an empty folder** of your choice (for example `C:\Users\you\ShutTimer`). Avoid Desktop, Downloads or a folder full of files: ShutTimer will warn you.
+3. **Run it**:
+   - `.ps1`: right-click, then **Run with PowerShell**. If Windows refuses: right-click the file, **Properties**, tick **Unblock**, **OK**, and try again (see 3.2).
+   - `.exe`: double-click. If SmartScreen warns: **More info**, then **Run anyway**.
+4. **First-launch window.** Check or change the install folder, pick your language, tick what you want (start with Windows, Start menu, desktop shortcut, tray), then click **Install in this folder**. ShutTimer copies itself there, creates a `ShuttimerData` folder for its settings, restarts from the new place and (if you left the box ticked) deletes the old copy. Details in 6.9.
+5. **Use it**: click a preset, or set a time and click **Start**. The window goes to the tray; double-click the tray icon to bring it back; **Cancel timer** stops everything.
+
+Next launches go straight to the main window.
+
+### 0.3 Quick tour
+
+| I want to... | Do this |
+|---|---|
+| Shut down in 1h20 | Click the **1h20** preset |
+| Shut down in an unusual time | Type it in the `HH : MM` fields (or use the wheel / slider / `+5 min`), click **Start** |
+| Shut down at 23:30 | In "Or at a specific time", set 23:30, click its **Start** |
+| Restart / sleep / hibernate instead | **Settings**, **Action at the end** |
+| Open my movie player with the timer | **Settings**, **Programs / cmd**, add it, choose "When the timer starts" |
+| Close my apps before shutdown | **Settings**, **Taskkill**, add the process, choose "Before shutdown" |
+| Change the preset buttons | **Settings**, **Edit preset times** |
+| Allow a slider longer than 8 hours | **Settings**, **Slider maximum (hours)** |
+| Start ShutTimer with Windows | **Settings**, tick **Start with Windows** |
+| Update | **Settings**, **Updates**, **Check for updates** |
+| Cancel | **Cancel timer** (or `shutdown /a` in a terminal) |
+
+### 0.4 Updating and moving
+
+- **Update:** use the Updates window (6.8) or simply replace the file with the new release. Your `ShuttimerData` folder is kept.
+- **Moving:** move the whole folder (program + `ShuttimerData`) and launch it once from its new place; autostart and shortcuts are fixed automatically.
+- **Upgrading from 1.2.x or older:** run the new file once. The first-launch window starts from your previous settings and offers to delete the old copy and the old `%APPDATA%\ShutTimer` folder.
 
 ---
 
@@ -49,7 +99,7 @@ What ShutTimer itself needs to stay running for: the Sleep / Hibernate / Sign ou
 
 - Windows 10 or Windows 11
 - Windows PowerShell 5.1 (included with Windows) for the `.ps1`; nothing for the `.exe`
-- No administrator rights (everything is written in your own user profile and `HKEY_CURRENT_USER`)
+- No administrator rights (data is written in the folder you install ShutTimer in, plus a few values in `HKEY_CURRENT_USER`). The folder must be writable by your user account
 - Killing processes of other users or elevated (administrator) programs with the Taskkill list needs ShutTimer itself to run as administrator
 
 ## 3. Running the PowerShell script
@@ -77,7 +127,7 @@ When started normally, the script relaunches itself once with:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "<script>" -Relaunched
 ```
 
-and the first instance exits. This is how the console window disappears. The `-Relaunched` switch tells the second instance not to relaunch again (the old name `-Relance` still works as an alias).
+and the first instance exits. This is how the console window disappears. The `-Relaunched` switch tells the second instance not to relaunch again.
 
 Because Windows applies the "hidden" start mode to the first window of the relaunched process, ShutTimer explicitly shows its window once at startup in that case.
 
@@ -91,6 +141,8 @@ The relaunch is skipped when:
 
 Autostart and shortcuts store the **path of the script/exe**. If you move the file, just launch it once from its new place: ShutTimer rewrites the autostart entry and existing shortcuts at every startup, so the paths are fixed automatically.
 
+Your settings live in the `ShuttimerData` folder **next to the program** (see 6.9). If you move the program, move the whole folder with it (program + `ShuttimerData`). If you move only the program, ShutTimer finds no settings and shows the first-launch window again.
+
 ## 4. Running the .exe and building it yourself
 
 ### 4.1 Using the .exe
@@ -103,7 +155,7 @@ The `.exe` is the same script compiled with [ps2exe](https://github.com/MScholte
 
 ```powershell
 Install-Module ps2exe -Scope CurrentUser
-Invoke-ps2exe .\ShutTimer.ps1 .\ShutTimer.exe -noConsole -STA -iconFile .\app.ico -title ShutTimer -product ShutTimer -company frbigblow -version 1.2.0 -copyright "frbigblow"
+Invoke-ps2exe .\ShutTimer.ps1 .\ShutTimer.exe -noConsole -STA -iconFile .\app.ico -title ShutTimer -product ShutTimer -company frbigblow -version 1.3.0 -copyright "frbigblow"
 ```
 
 The last four options fill the file properties of the `.exe` (right-click > Properties > Details). A `.ps1` file cannot have such properties in Windows, so the version, author and GitHub link are written in the header comment of the script.
@@ -129,36 +181,61 @@ In `.exe` mode:
 
 ### 5.1 Main window
 
+From top to bottom:
+
 | Element | What it does |
 |---|---|
-| **5 preset buttons** | Starts the timer immediately with that duration. Default: 40 min, 50 min, 1h20, 2h, 4h. The slider moves to the same value. |
-| **Custom time slider** | 5 minutes to 8 hours, in 5 minute steps. The last value is remembered. |
-| **- 5 min / + 5 min** | Fine adjustment of the slider. |
-| **Start** | Starts the timer with the slider value. |
-| **Header** | Shows the chosen action, for example "Shut down in…". The action itself is chosen in **Settings**. |
+| **5 preset buttons** | Starts the timer immediately with that duration. Default: 40 min, 50 min, 1h20, 2h, 4h. The custom time fields and the slider move to the same value. |
+| **Custom time `HH : MM`** | Two dark number fields (hours, minutes). You can type in them, use the arrows above and below each field, or put the mouse over the hours or the minutes and use the **mouse wheel** (up = +1, down = -1). Typing two digits in the hours jumps to the minutes. Values are corrected automatically (for example 90 minutes becomes 1 h 30). The maximum is set in Settings (default 8 h). The last value is remembered. |
+| **Slider** | From 5 minutes to the maximum, in 5 minute steps. It always stays in sync with the fields. |
+| **- 5 min / Start / + 5 min** | `- 5 min` and `+ 5 min` adjust the custom time. **Start** starts the timer with the custom time. |
+| **"Or at a specific time"** | A second `HH : MM` field (same design, same keyboard / arrows / wheel, 24-hour clock, wraps from 23 to 00) and its own **Start** button. ShutTimer computes the time left until the next occurrence of that time (today, or tomorrow if it has passed; a label next to the field says which) and sends it to `shutdown.exe /t`. **No scheduled task is created.** The chosen time is remembered. |
+| **Header** | Shows the chosen action, for example "Shut down in...". The action itself is chosen in **Settings**. |
 | **Status line** | "<Action> at HH:mm - H:MM:SS left", refreshed every second while the window is shown. |
 | **Cancel timer** | Runs `shutdown /a` and clears the saved end time. Enabled only when a timer is running. |
 | **Settings** | Opens the Settings window. |
 
-Clicking a time while a shutdown is already scheduled **replaces** it with the new duration.
+Presets, the slider, the `- 5 / + 5` buttons and the typed values all work on the same custom time. Clicking a time while a shutdown is already scheduled **replaces** it with the new duration.
 
 ### 5.2 Settings window
+
+Four zones, from top to bottom.
+
+**Zone 1 - general**
 
 | Item | Description |
 |---|---|
 | **Language** | 9 languages. Applied immediately; the window reopens in the new language. |
 | **Action at the end** | Shut down, Restart, Sleep, Hibernate, Sign out or Lock (see section 1). Remembered; applies to the next timer. |
-| **Check for updates at startup** | Off by default. When ticked, ShutTimer checks the latest GitHub release each time it starts and opens the update window if a newer version exists (see 6.8). |
-| **Check** (same line) | Checks right now and always opens the update window with the result (new version, up to date, or error). |
+| **Slider maximum (hours)** | From 1 to 24 hours (default 8). Changes the maximum of the slider, of the custom time fields and of the preset editor, immediately. |
+
+**Zone 2 - buttons** (all the same size)
+
+| Item | Description |
+|---|---|
 | **Programs / cmd (n)...** | The list of programs and commands (see 5.3). |
 | **Taskkill (n)...** | The list of processes to close (see 5.4). |
 | **Edit preset times...** | Change the 5 preset buttons (5.5). |
+| **Open folder** | Opens File Explorer on the program, with the file selected. |
+
+**Zone 3 - check boxes**
+
+| Item | Description |
+|---|---|
 | **Start with Windows** | Adds/removes the autostart registry value (section 8). |
 | **Add to Start menu** | Creates/removes the Start menu shortcut (section 9). |
 | **Desktop shortcut** | Creates/removes the desktop shortcut (section 9). |
 | **Minimize to the system tray** | After starting a timer, the window goes to the tray. Also: the close button sends the window to the tray while a timer is running. When off, there is no tray icon. |
 | **Minimize the window (taskbar)** | After starting a timer, the window is minimized to the taskbar. Only available when "tray" is off. |
 | **Close ShutTimer after the timer starts** | Closes the app once the timer is running (see 6.5 for the exception). |
+
+**Zone 4 - footer**
+
+| Item | Description |
+|---|---|
+| **ShutTimer vX.Y.Z** | Name and version of the software. |
+| **Updates** | Opens the Updates window (see 6.8). |
+| **Close** | Closes the Settings window. |
 
 ### 5.3 Programs / commands window
 
@@ -179,7 +256,7 @@ A list of process names (for example `vlc.exe`). The box at the top lists the pr
 
 ### 5.5 Edit preset times window
 
-Five numeric fields (1 to 480 minutes, arrows move by 5). The label next to each field shows the result (for example 85 -> `1h25`). **Save** applies and stores them, **Default** restores 40/50/80/120/240, **Cancel** closes without changes.
+Five numeric fields (1 minute up to the slider maximum set in Settings, 8 hours by default; arrows move by 5). The label next to each field shows the result (for example 85 -> `1h25`). **Save** applies and stores them, **Default** restores 40/50/80/120/240, **Cancel** closes without changes.
 
 ### 5.6 Theme
 
@@ -200,6 +277,8 @@ For a duration of *N* minutes, ShutTimer:
 Because of step 4, changing the duration of a running timer does not relaunch your programs.
 
 > `shutdown /t` with a value above 0 implies `/f`: applications are closed without asking, so **unsaved work is lost**. Windows may also show its own "you're about to be signed out" notification.
+
+**Starting at a clock time.** The time selector does the same, with `<seconds until that time>` instead of `<N x 60>`. The countdown, the cancel button and the saved end time work exactly as for the other buttons. It is a one-shot countdown, not a recurring schedule.
 
 ### 6.2 Cancelling
 
@@ -261,33 +340,72 @@ Trimming reduces the number Task Manager shows in the *Memory* column (the worki
 
 ### 6.8 Update check and automatic update
 
-**Check.** ShutTimer asks `https://api.github.com/repos/frbigblow/ShutTimer/releases/latest` and compares the release tag (`v1.2.0` or `1.2.0`) with its own version. This happens only at startup if the option is ticked, or when you press **Check** in Settings. The request is asynchronous with a 10 second timeout.
+**Updates window.** Opened with the **Updates** button in Settings (left of **Close**). It shows:
 
-**Update window.** At startup it only appears when a newer version exists. With the **Check** button it always appears, showing "new version", "up to date" or an error. When a newer version exists it has two buttons:
+- the name and version, the author, the GitHub link and whether you run the script (`.ps1`) or the program (`.exe`);
+- the full Windows path of the running script or exe, and a button to **open its folder** (File Explorer, with the file selected);
+- the checkbox **Check for updates at startup** (off by default);
+- **Check for updates**, **Manual update** (opens the GitHub release page) and **Close**.
 
-- **Automatic update**: downloads the right file for how you run ShutTimer, replaces itself and restarts.
+**Check.** ShutTimer asks `https://api.github.com/repos/frbigblow/ShutTimer/releases/latest` and compares the release tag (`v1.3.0` or `1.3.0`) with its own version. This happens when you press **Check for updates**, or at startup if the checkbox is ticked. The request is asynchronous with a 10 second timeout.
+
+**Result.** If a newer version exists, a window shows it and asks **Yes / No**: *Update automatically now?* (at startup, this is the only time a window appears; if you are up to date or offline, nothing is shown). With the button, "up to date" and error messages are also shown (a simple message with OK).
+
+**Yes = automatic update:** downloads the right file for how you run ShutTimer, replaces itself and restarts.
+
   - Running the `.ps1`: it downloads the release asset named exactly `ShutTimer.ps1`.
   - Running the `.exe`: it downloads the release asset named exactly `ShutTimer.exe`. The running exe cannot overwrite itself, so a hidden PowerShell helper waits for ShutTimer to close, swaps the file, then starts the new one.
-  - If the asset is not in the release, the window shows an error and nothing changes.
+  - If the asset is not in the release, an error is shown and nothing changes.
   - If the release also contains `ShutTimer.ps1.sha256` / `ShutTimer.exe.sha256` (first word = SHA-256 hash), the download is verified against it.
   - The download is checked before anything is replaced (`.ps1`: must parse without syntax errors; `.exe`: must look like a Windows executable). The previous file is kept as `<name>.bak` (for example `ShutTimer.ps1.bak`).
   - The new file is first saved next to the current one as `<name>.new`, so the folder must be writable without administrator rights.
   - After the restart, a message confirms the new version. The "When ShutTimer starts" lists are **not** replayed after an update. A running timer is not lost (see 6.3).
-- **Manual update**: opens the release page on GitHub.
 
-**For the maintainer.** Attach `ShutTimer.ps1` and `ShutTimer.exe` (these exact names) to every GitHub release, and name the tag after the version (`v1.2.0`). Keep `$Version` in the script equal to the tag.
+**No = nothing happens.** To update by hand, use **Manual update** in the Updates window.
+
+**For the maintainer.** Attach `ShutTimer.ps1` and `ShutTimer.exe` (these exact names) to every GitHub release, and name the tag after the version (`v1.3.0`). Keep `$Version` in the script equal to the tag.
+
+### 6.9 First launch and installation
+
+ShutTimer needs no installer, but the first time it runs from a given place it asks **where to keep itself and its data**. This window appears when no `ShuttimerData\config.json` exists next to the program (it never appears in PowerShell ISE, and never during an automatic update).
+
+The window contains:
+
+- **Install folder**: a text box and a **Browse** button. The default is the current folder; if the current folder is "risky" (see below), the default is `%USERPROFILE%\ShutTimer` instead.
+- **Language**.
+- Check boxes: **Start with Windows**, **Add to Start menu**, **Desktop shortcut**, **Minimize to the system tray**, and **Delete the old file and old settings after copying** (ticked by default).
+- **Install in this folder** and **Stay in the current folder**.
+
+**Install in this folder** copies the program into the chosen folder under the name `ShutTimer.ps1` or `ShutTimer.exe` (the copy is verified with a SHA-256 hash; an existing file with that name is kept as `.bak`), creates the `ShuttimerData` subfolder there, writes `config.json` and the icon copy, applies the check boxes with the **new** path, starts the new copy and closes the first one. **Stay in the current folder** does the same without copying.
+
+**Risky folder warning.** A red warning and an "Are you sure?" question appear if the folder is: a drive root, your user profile, Desktop, Documents, Pictures, Videos, Music, Downloads, the public Desktop or Documents, the Windows folder, a temp folder, or any folder that already contains **5 or more other files**. The best choice is an empty folder dedicated to ShutTimer. `Program Files` and `ProgramData` are not considered risky, but they usually need administrator rights to write to, which ShutTimer does not ask for.
+
+**Settings from an older version.** If a `%APPDATA%\ShutTimer\config.json` exists (versions before 1.3.0), it is used as the starting point and copied into `ShuttimerData`.
+
+**Clean-up of the old copy.** If **Delete the old file and old settings** is ticked, ShutTimer writes `ShuttimerData\cleanup.json` listing what to delete. The **new** copy then deletes, a few seconds after it starts (it retries for about 30 seconds while the old copy is closing):
+
+- the old program file, only if its SHA-256 still matches the copy that was installed, and only if it is a `.ps1` or `.exe`;
+- the `%APPDATA%\ShutTimer` folder of versions before 1.3.0, exactly this folder and nothing else.
+
+Then `cleanup.json` is deleted. Nothing else is ever deleted.
+
+**Later launches and updates.** Once `ShuttimerData\config.json` exists, the window never appears again: ShutTimer simply starts. An automatic update (6.8) replaces the file in place and keeps the same folder.
 
 ## 7. Everything ShutTimer writes to your system
 
+Since 1.3.0, **nothing is stored in `%APPDATA%`** (except the shortcuts below). Everything lives in the folder where you installed ShutTimer.
+
 | Where | What | When | How to remove |
 |---|---|---|---|
-| `%APPDATA%\ShutTimer\config.json` | Your settings, lists and the scheduled shutdown | Saved whenever something changes | Delete the folder |
-| `%APPDATA%\ShutTimer\ShutTimer.ico` | Copy of your app icon (only if you pasted one) | When a shortcut is created | Delete the folder |
+| `<install folder>\ShuttimerData\config.json` | Your settings, lists and the scheduled shutdown | Saved whenever something changes | Delete the `ShuttimerData` folder |
+| `<install folder>\ShuttimerData\ShutTimer.ico` | Copy of your app icon (only if you pasted one) | When a shortcut is created | Delete the `ShuttimerData` folder |
+| `<install folder>\ShuttimerData\cleanup.json` | Short list of old files to delete (6.9) | After a first-launch install, until the clean-up is done | Deleted automatically |
+| `<install folder>\ShutTimer.ps1` / `.exe` (+ `.bak`, `.new`) | The program copied by the first-launch window, and temporary files of an update (6.8) | First launch, update | Delete the file |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ShutTimer` | Autostart | "Start with Windows" ticked | Untick it, or see section 15 |
 | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\ShutTimer.lnk` | Start menu shortcut | "Add to Start menu" ticked | Untick it, or delete the file |
 | `<Desktop>\ShutTimer.lnk` | Desktop shortcut | "Desktop shortcut" ticked | Untick it, or delete the file |
 
-Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows`, and no network access unless you enable the update check (section 14). The only other files are the temporary files that PowerShell's `Add-Type` creates in `%TEMP%` when it compiles ShutTimer's small native helper at startup (a standard PowerShell behavior, also true for the `.exe`).
+Nothing else: no service, no scheduled task, no `HKEY_LOCAL_MACHINE` key, no file in `Program Files` or `Windows` (unless you choose to install there), and no network access unless you enable the update check (section 14). The only other files are the temporary files that PowerShell's `Add-Type` creates in `%TEMP%` when it compiles ShutTimer's small native helper at startup (a standard PowerShell behavior, also true for the `.exe`).
 
 `<Desktop>` is your real desktop folder as reported by Windows (it can be inside OneDrive).
 
@@ -319,8 +437,6 @@ Behavior:
 - At each startup, if the value exists, it is rewritten with the current path (so a moved file keeps working).
 - Windows lists this entry in **Task Manager > Startup apps**. If you disable it there, Windows stores that choice itself (under `...\Explorer\StartupApproved\Run`); ShutTimer does not write that key.
 
-**Legacy value:** the previous name of the project was `ArretPC`. If the value `ArretPC` exists under the same key, ShutTimer deletes it at startup and, if it was there, enables the new `ShutTimer` value instead.
-
 **Check it yourself:**
 
 ```
@@ -337,12 +453,10 @@ Both shortcuts (Start menu, desktop) are created through the `WScript.Shell` COM
 | Arguments | `-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -File "<script>" -Relaunched` | none |
 | Start in | folder of the script | folder of the `.exe` |
 | Window | minimized | normal |
-| Icon | your app icon (`%APPDATA%\ShutTimer\ShutTimer.ico,0`) if you pasted one, otherwise the default | same; otherwise the icon of the `.exe` |
+| Icon | your app icon (`<install folder>\ShuttimerData\ShutTimer.ico,0`) if you pasted one, otherwise the default | same; otherwise the icon of the `.exe` |
 | Comment | localized description | same |
 
 Existing shortcuts are rewritten at each startup (to follow a moved file and a changed icon). If the desktop still shows an old icon after you change it, untick and tick the shortcut again, or clear the Windows icon cache.
-
-**Legacy shortcut:** the old `Arrêt programmé du PC.lnk` in the Start menu is deleted and replaced by `ShutTimer.lnk`.
 
 ## 10. External programs called
 
@@ -368,7 +482,7 @@ Native calls (Windows API), all compiled once at startup in one small helper cla
 
 ## 11. Configuration file
 
-`%APPDATA%\ShutTimer\config.json` (UTF-8, edited by the app; you can edit it by hand while ShutTimer is closed).
+`<install folder>\ShuttimerData\config.json` (UTF-8, edited by the app; you can edit it by hand while ShutTimer is closed).
 
 ```json
 {
@@ -386,7 +500,10 @@ Native calls (Windows API), all compiled once at startup in one small helper cla
   "MinToTray": true,
   "MinimizeWindow": false,
   "CloseAfterStart": false,
+  "ClockHour": 23,
+  "ClockMinute": 0,
   "CheckUpdates": false,
+  "MaxHours": 8,
   "Programs": [
     { "Type": "prog", "Path": "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe", "Args": "--fullscreen" },
     { "Type": "cmd", "Path": "echo hello", "Args": "" }
@@ -408,14 +525,16 @@ Native calls (Windows API), all compiled once at startup in one small helper cla
 | `Lang` | `fr`, `en`, `es`, `de`, `it`, `pt`, `ru`, `ja` or `zh` |
 | `MinToTray` | Minimize to the tray after starting a timer (default `true`) |
 | `MinimizeWindow` | Minimize to the taskbar after starting (used when `MinToTray` is `false`) |
+| `ClockHour` / `ClockMinute` | Last time chosen in the "shut down at a time" selector (0-23 / 0-59) |
 | `CheckUpdates` | `true` to check GitHub for a newer release at startup (default `false`) |
+| `MaxHours` | Slider maximum in hours (1-24, default 8) |
 | `CloseAfterStart` | Close the app after starting (ignored if a "before shutdown" action is pending) |
 | `Programs[].Type` | `prog` (app or file) or `cmd` (command line) |
 | `Programs[].Path` | File path, or the command line for `cmd` |
 | `Programs[].Args` | Arguments (for `prog` only) |
 | `Kills[]` | Process names for taskkill |
 
-If the file is missing or unreadable, defaults are used. On the very first start, if `%APPDATA%\ArretPC\config.json` (old version) exists, it is **copied** (not moved) to the new location.
+If the file is missing or unreadable, defaults are used.
 
 ## 12. Icons
 
@@ -458,7 +577,7 @@ magick tray.png -define icon:auto-resize=48,40,32,24,20,16 tray.ico
 
 At startup, a warning window tells you why: not valid base64, not an `.ico` (a PNG is detected by its first bytes `89 50 4E 47`), or the icon could not be loaded. The file must be a real `.ico`, not a renamed `.png`.
 
-The shortcut icon is read from `%APPDATA%\ShutTimer\ShutTimer.ico`, which ShutTimer writes from your pasted base64 when it creates a shortcut.
+The shortcut icon is read from `ShuttimerData\ShutTimer.ico` (next to the program), which ShutTimer writes from your pasted base64 when it creates a shortcut.
 
 ## 13. Languages
 
@@ -473,32 +592,33 @@ Keep `{0}`, `{1}`... and `` `n `` as they are. Do not use typographic quotes (cu
 
 ## 14. Security and privacy
 
-- No telemetry. **Update check: off by default.** If you tick *Check for updates at startup* (or press **Check** in Settings), ShutTimer makes one HTTPS request to the GitHub API (`https://api.github.com/repos/frbigblow/ShutTimer/releases/latest`), sending only a `User-Agent` header (`ShutTimer/<version>`). Nothing is downloaded unless you click **Automatic update**, which downloads `ShutTimer.ps1` or `ShutTimer.exe` from the release (only `https://github.com/` links are accepted) and replaces the current file (see 6.8). Apart from that, there is no network access.
-- Automatic update runs code downloaded from the GitHub repository. Its safety is that of the repository and the account that publishes the releases (use two-factor authentication). The optional `.sha256` check only detects a corrupted download, not a malicious release. If in doubt, use **Manual update**.
-- No administrator rights requested; it only writes to your user profile and `HKEY_CURRENT_USER`.
+- No telemetry. **Update check: off by default.** If you tick *Check for updates at startup* (or press **Check for updates** in the Updates window), ShutTimer makes one HTTPS request to the GitHub API (`https://api.github.com/repos/frbigblow/ShutTimer/releases/latest`), sending only a `User-Agent` header (`ShutTimer/<version>`). Nothing is downloaded unless you answer **Yes** to the automatic update question, which downloads `ShutTimer.ps1` or `ShutTimer.exe` from the release (only `https://github.com/` links are accepted) and replaces the current file (see 6.8). Apart from that, there is no network access.
+- Automatic update runs code downloaded from the GitHub repository. Its safety is that of the repository and the account that publishes the releases (use two-factor authentication). The optional `.sha256` check only detects a corrupted download, not a malicious release. If in doubt, answer No and use **Manual update**.
+- No administrator rights requested; it only writes to its own install folder, to your shortcuts and to `HKEY_CURRENT_USER`.
+- The first-launch clean-up (6.9) deletes only the files listed in `cleanup.json`: the old program (after checking its hash) and the `%APPDATA%\ShutTimer` folder.
 - `-ExecutionPolicy Bypass` is only used for the ShutTimer process started by its own autostart entry and shortcuts. The system execution policy is not modified.
 - You choose what the Programs and Taskkill lists run. They are executed with your own rights.
 - The `.ps1` is readable source; you can review it before running it. Compiled `.exe` files from ps2exe can trigger antivirus false positives (see 4.1).
 
 ## 15. Uninstall and clean-up
 
-**The clean way:** open Settings and untick **Start with Windows**, **Add to Start menu** and **Desktop shortcut**, then close ShutTimer and delete the `.ps1` / `.exe`.
+**The clean way:** open Settings and untick **Start with Windows**, **Add to Start menu** and **Desktop shortcut**, then close ShutTimer and delete its folder (the `.ps1` / `.exe` and `ShuttimerData`). Use **Open folder** in Settings to find it.
 
 **Manual clean-up** (PowerShell):
 
 ```powershell
-# Autostart (and the legacy value of the old version)
+# Autostart
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ShutTimer /f
-reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ArretPC /f
 
 # Shortcuts
 Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ShutTimer.lnk" -ErrorAction SilentlyContinue
 Remove-Item "$([Environment]::GetFolderPath('Desktop'))\ShutTimer.lnk" -ErrorAction SilentlyContinue
 
-# Settings and icon copy (and the old version's folder)
-Remove-Item "$env:APPDATA\ShutTimer" -Recurse -ErrorAction SilentlyContinue
-Remove-Item "$env:APPDATA\ArretPC" -Recurse -ErrorAction SilentlyContinue
+# Program and data: delete the folder where ShutTimer is installed
+# (for example C:\Users\you\ShutTimer or your own folder)
 ```
+
+If you used a version before 1.3.0 and did not tick the old-settings clean-up, you can also delete `%APPDATA%\ShutTimer`.
 
 **Cancel a pending shutdown** at any time, even without ShutTimer: open a terminal and run `shutdown /a`.
 
@@ -511,6 +631,8 @@ Remove-Item "$env:APPDATA\ArretPC" -Recurse -ErrorAction SilentlyContinue
 | The window was minimized to the tray and I cannot find it | Check the hidden icons (`^`) next to the clock, or turn off "Minimize to the system tray". |
 | An error window with a script error appears at startup | Copy the message; check that the file is saved as UTF-8 **with BOM** and contains no curly quotes if you edited it. |
 | Warning about icons at startup | See 12.3. |
+| The first-launch window appears again | No `ShuttimerData\config.json` next to the program: you moved the program without its folder. Move the two together, or choose the folder again. |
+| "Could not install in this folder" | The folder is not writable without administrator rights. Pick another folder (for example inside your user profile). |
 | Desktop shortcut shows the PowerShell icon | No app icon pasted, or the Windows icon cache is stale: untick/tick the shortcut again. |
 | `shutdown.exe returned code N` | Windows refused the request (for example a policy). Run `shutdown /s /t 600` in a terminal to see the real message. |
 | Taskkill does nothing for an app | The process name is wrong (check it in Task Manager > Details), or the app is elevated and ShutTimer is not. |
@@ -519,7 +641,7 @@ Remove-Item "$env:APPDATA\ArretPC" -Recurse -ErrorAction SilentlyContinue
 
 ## 17. Limitations
 
-- The slider goes up to 8 hours. To change it, edit `$MaxMinutes` at the top of the script (preset times use the same limit).
+- The slider goes up to 24 hours at most (setting **Slider maximum**, 8 hours by default). Preset times use the same limit.
 - No protection against launching ShutTimer twice: two copies would each show a tray icon (they share the same Windows shutdown timer and config file).
 - The shutdown always uses Windows' forced mode (see 6.1). There is no option to let applications ask to save.
 - Actions in *Before shutdown* mode need ShutTimer to stay open until that moment. The same applies to the Sleep, Hibernate, Sign out and Lock actions.
