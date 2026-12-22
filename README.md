@@ -5,45 +5,38 @@ A tiny sleep timer for Windows: pick a time with one mouse click, and your PC sh
 ![ShutTimer](docs/img/ShutTimerPreview.png)
 
 - **One click** on a preset time (40 min, 50 min, 1h20, 2h, 4h) starts the timer
-- **Custom time** with a slider, 100 % mouse-driven
-- **Programs and commands** can be launched automatically with the timer (open your movie player, for example)
+- **Custom time**: type it, use the mouse wheel, the slider or the +/- 5 min buttons
+- **At a clock time**: "shut down at 23:30"
+- **Shut down, restart, sleep, hibernate, sign out or lock**
+- **Programs and commands** can be launched with the timer (open your movie player, for example)
 - **Taskkill list** to close apps automatically
-- Minimizes to the tray, dark theme, 9 languages
+- Tray icon, dark theme, 9 languages, optional update check
 - Everything is saved: your times, your lists, your settings
 
-## Quick start
+## Get started
 
-### Option 1 - the PowerShell script (`ShutTimer.ps1`)
+**1. Download** the latest release: [**ShutTimer.exe** or **ShutTimer.ps1**](https://github.com/frbigblow/ShutTimer/releases/latest)
 
-1. Download `ShutTimer.ps1` and put it somewhere permanent (for example `Documents\ShutTimer`).
-2. Right-click it, then **Run with PowerShell**.
+| | `ShutTimer.exe` | `ShutTimer.ps1` |
+|---|---|---|
+| Run it | Double-click | Right-click, **Run with PowerShell** |
+| If Windows warns | SmartScreen: **More info**, then **Run anyway** | Right-click, **Properties**, tick **Unblock**, **OK** |
 
-> If Windows refuses to run it: right-click the file, **Properties**, tick **Unblock**, **OK**, and try again.
+**2. Put it in an empty folder** first (for example `C:\Users\you\ShutTimer`).
 
-### Option 2 - the program (`ShutTimer.exe`)
+**3. First launch:** a window asks where to install. Check the folder, pick your language, tick what you want (start with Windows, shortcuts, tray), and click **Install in this folder**. ShutTimer copies itself there and keeps its settings in a `ShuttimerData` subfolder. No administrator rights, no installer.
 
-1. Download `ShutTimer.exe` and put it somewhere permanent.
-2. Double-click it.
+**4. Use it:** click a time button, or set a time and click **Start**. The window goes to the tray (next to the clock): double-click the icon to bring it back. Changed your mind? **Cancel timer**.
 
-> If SmartScreen shows a warning: **More info**, then **Run anyway**.
-
-That's it. No installation, no administrator rights.
-
-## How to use it
-
-1. (Optional) In **Settings**, choose what happens at the end: shut down (default), restart, sleep, hibernate, sign out or lock.
-2. Click a time button, or move the slider and click **Start**.
-3. The window goes to the tray (next to the clock). Double-click the tray icon to bring it back.
-4. Changed your mind? Click **Cancel timer**.
-
-Open **Settings** to change the language, edit the preset times, manage your programs and Taskkill lists, add shortcuts, or start ShutTimer with Windows.
+That's all. The next launches go straight to the timer.
 
 ## Good to know
 
-- **Unsaved work is lost.** When the timer ends, Windows closes everything without asking (this is how `shutdown /t` works).
-- Shut down and restart are scheduled by Windows itself, so they still happen if you close ShutTimer. Sleep, hibernate, sign out and lock are done by ShutTimer: **keep it open** (the tray is fine).
-- Windows 10 and 11, Windows PowerShell 5.1 (already included).
-- Optional update check (off by default): tick it in Settings, or press **Check**, to be told when a new release is published on GitHub. You can then update automatically (it downloads the matching `.ps1` or `.exe` and restarts) or open the GitHub page. It is the only thing that uses the internet.
+- **Unsaved work is lost.** When the timer ends, Windows closes everything without asking.
+- Shut down and restart are scheduled by Windows itself, so they still happen if you close ShutTimer. Sleep, hibernate, sign out and lock need ShutTimer to **stay open** (the tray is fine).
+- Windows 10 and 11. The `.ps1` uses Windows PowerShell 5.1 (already included).
+- Updates: **Settings, Updates** can check GitHub for a new release (off by default) and update itself in one click. It is the only thing that uses the internet.
+- To uninstall, untick the options in Settings and delete the folder.
 
 ## How it was made
 
@@ -58,4 +51,4 @@ Please keep in mind:
 
 ## Documentation
 
-Everything else (registry entries, files created, config format, icons, troubleshooting, uninstall) is in **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
+Everything else (step-by-step installation, every setting, files and registry entries, config format, icons, languages, troubleshooting, uninstall) is in **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
