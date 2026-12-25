@@ -1,0 +1,16 @@
+{
+  "_name": "Light",
+  "Back": "#F3F3F3",
+  "Panel": "#FFFFFF",
+  "Control": "#E7E7E7",
+  "ControlHover": "#DADADA",
+  "Text": "#1B1B1B",
+  "Muted": "#666666",
+  "Accent": "#0067C0",
+  "AccentText": "#FFFFFF",
+  "Border": "#C4C4C4",
+  "Warning": "#C42B1C",
+  "DarkTitleBar": false,
+  "FontName": "Segoe UI",
+  "FontSize": 9.5
+}

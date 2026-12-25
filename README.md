@@ -10,7 +10,7 @@ A tiny sleep timer for Windows: pick a time with one mouse click, and your PC sh
 - **Shut down, restart, sleep, hibernate, sign out or lock**
 - **Programs and commands** can be launched with the timer (open your movie player, for example)
 - **Taskkill list** to close apps automatically
-- Tray icon, dark theme, 9 languages, optional update check
+- Tray icon, dark and light themes, 9 languages, optional update check
 - Everything is saved: your times, your lists, your settings
 
 ## Get started
@@ -24,7 +24,7 @@ A tiny sleep timer for Windows: pick a time with one mouse click, and your PC sh
 
 **2. Put it in an empty folder** first (for example `C:\Users\you\ShutTimer`).
 
-**3. First launch:** a window asks where to install. Check the folder, pick your language, tick what you want (start with Windows, shortcuts, tray), and click **Install in this folder**. ShutTimer copies itself there and keeps its settings in a `ShuttimerData` subfolder. No administrator rights, no installer.
+**3. First launch:** a window asks where to install. Check the folder, pick your language (needs internet for languages other than English), tick what you want (start with Windows, shortcuts, tray), and click **Install in this folder**. ShutTimer copies itself there and keeps its settings in a `ShutTimerData` subfolder. No administrator rights, no installer.
 
 **4. Use it:** click a time button, or set a time and click **Start**. The window goes to the tray (next to the clock): double-click the icon to bring it back. Changed your mind? **Cancel timer**.
 
@@ -35,7 +35,8 @@ That's all. The next launches go straight to the timer.
 - **Unsaved work is lost.** When the timer ends, Windows closes everything without asking.
 - Shut down and restart are scheduled by Windows itself, so they still happen if you close ShutTimer. Sleep, hibernate, sign out and lock need ShutTimer to **stay open** (the tray is fine).
 - Windows 10 and 11. The `.ps1` uses Windows PowerShell 5.1 (already included).
-- Updates: **Settings, Updates** can check GitHub for a new release (off by default) and update itself in one click. It is the only thing that uses the internet.
+- Languages and themes are small JSON files downloaded from this repository (`lang/`, `themes/`) when you pick them. You can add your own.
+- Updates: **Settings, Updates** can check GitHub for a new release (off by default) and update itself in one click. It and the language/theme downloads are the only things that use the internet.
 - To uninstall, untick the options in Settings and delete the folder.
 
 ## How it was made
@@ -48,6 +49,7 @@ Please keep in mind:
 - The code has not been through a professional security review. It is a single readable `.ps1` file: you are encouraged to read it before running it.
 - All translations were written by the AI and have not been reviewed by native speakers. Corrections are welcome.
 - The icons are the author's own artwork.
+- Since 1.3.1 it is built on the author's own script template, [BigBlow_PoshTemplate](https://github.com/frbigblow/BigBlow_PoshTemplate).
 
 ## Documentation
 
