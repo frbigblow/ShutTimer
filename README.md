@@ -1,8 +1,8 @@
-# ShutTimer
+<p align="center">
+  <img src="docs/img/ShutTimerBanner.png" alt="ShutTimer - Sleep timer for Windows 10 / 11" width="100%">
+</p>
 
 A tiny sleep timer for Windows: pick a time with one mouse click, and your PC shuts down when it's over. Made for watching a movie in bed without getting up (or grabbing the keyboard).
-
-![ShutTimer](docs/img/ShutTimerPreview.png)
 
 - **One click** on a preset time (40 min, 50 min, 1h20, 2h, 4h) starts the timer
 - **Custom time**: type it, use the mouse wheel, the slider or the +/- 5 min buttons
@@ -10,7 +10,8 @@ A tiny sleep timer for Windows: pick a time with one mouse click, and your PC sh
 - **Shut down, restart, sleep, hibernate, sign out or lock**
 - **Programs and commands** can be launched with the timer (open your movie player, for example)
 - **Taskkill list** to close apps automatically
-- Tray icon, dark and light themes, 9 languages, optional update check
+- **40 languages** and **3 themes** (Dark, Light, ShutTimer)
+- Tray icon, optional update check
 - Everything is saved: your times, your lists, your settings
 
 ## Get started
