@@ -17,7 +17,7 @@ This document describes exactly what ShutTimer does on your system: how it runs,
 10. [External programs called](#10-external-programs-called)
 11. [Configuration file](#11-configuration-file)
 12. [Icons](#12-icons)
-13. [Languages](#13-languages)
+13. [Languages and themes](#13-languages-and-themes)
 14. [Security and privacy](#14-security-and-privacy)
 15. [Uninstall and clean-up](#15-uninstall-and-clean-up)
 16. [Troubleshooting](#16-troubleshooting)
@@ -210,7 +210,7 @@ Four zones, from top to bottom.
 | Item | Description |
 |---|---|
 | **Language** | English is built in, the others are files (see 13). Languages not yet on your PC are shown with a down arrow and are downloaded when you pick them. Applied immediately; the window reopens in the new language. |
-| **Theme** | Dark (built in) or Light (downloaded on first use), see 5.6. Applied immediately. |
+| **Theme** | Dark (built in), Light or ShutTimer (both downloaded on first use), see 5.6. Applied immediately. |
 | **Refresh button** (next to the theme) | Re-reads the list of languages and themes on GitHub, updates the files already downloaded, and picks up files you added by hand. |
 | **Action at the end** | Shut down, Restart, Sleep, Hibernate, Sign out or Lock (see section 1). Remembered; applies to the next timer. |
 | **Slider maximum (hours)** | From 1 to 24 hours (default 8). Changes the maximum of the slider, of the custom time fields and of the preset editor, immediately. |
@@ -266,7 +266,7 @@ Five numeric fields (1 minute up to the slider maximum set in Settings, 8 hours 
 
 ### 5.6 Theme
 
-Two themes exist: **Dark** (built in) and **Light** (a file downloaded from GitHub the first time you choose it). A theme is a small JSON file of colors and the font (see 13). The title bar follows the theme on Windows 10 1809+ and Windows 11. Standard Windows dialogs (the file picker and the small text input boxes) cannot be themed and stay light.
+Three themes exist: **Dark** (built in), **Light**, and **ShutTimer** (navy blue and red, the colors of the logo). Light and ShutTimer are files downloaded from GitHub the first time you choose them. A theme is a small JSON file of colors and the font (see 13). The title bar follows the theme on Windows 10 1809+ and Windows 11. Standard Windows dialogs (the file picker and the small text input boxes) cannot be themed and stay light.
 
 ## 6. Behavior in detail
 
@@ -536,8 +536,8 @@ Native calls (Windows API), compiled once at startup in two small helper classes
 | `ProgMode` / `KillMode` | `0` manual only, `1` when the timer starts, `2` before shutdown, `3` when ShutTimer starts |
 | `ProgMin` / `KillMin` | Minutes before the shutdown for mode `2` (1-600) |
 | `Presets` | The 5 preset durations in minutes |
-| `Lang` | Language code (`en`, `fr`, `es`, `de`, `it`, `pt`, `ru`, `ja`, `zh`, or any file in `lang\`) |
-| `Theme` | Theme name (`dark`, `light`, or any file in `themes\`) |
+| `Lang` | Language code (`en`, `fr`, `de`, `zh-tw`..., see the list in section 13, or any file in `lang\`) |
+| `Theme` | Theme name (`dark`, `light`, `shuttimer`, or any file in `themes\`) |
 | `AutoStart` / `StartMenuShortcut` / `DesktopShortcut` | The three Windows integration check boxes of Settings |
 | `LangTried` | Internal: program version for which a missing language was already looked for after an upgrade from 1.3.0 |
 | `MinToTray` | Minimize to the tray after starting a timer (default `true`) |
@@ -600,7 +600,24 @@ The shortcut icon is read from `ShutTimerData\ShutTimer.ico` (next to the progra
 
 Languages and themes are **JSON files**, not code. Only English and the Dark theme are built into the script; everything else lives in the `ShutTimerData\lang\` and `ShutTimerData\themes\` folders and is downloaded from the GitHub repository (branch `main`, folders `lang/` and `themes/`) the first time you pick it.
 
-Available: French, Spanish, German, Italian, Portuguese, Russian, Japanese and Chinese (Simplified), plus the Light theme. On the first launch, the language follows the Windows display language if it exists, otherwise English.
+**Available languages (40).** English is built in; the other 39 are files in `lang/`.
+
+| Language | Code | Language | Code | Language | Code | Language | Code |
+|---|---|---|---|---|---|---|---|
+| Arabic | `ar` | Bulgarian | `bg` | Catalan | `ca` | Chinese (Simplified) | `zh` |
+| Chinese (Traditional) | `zh-tw` | Croatian | `hr` | Czech | `cs` | Danish | `da` |
+| Dutch | `nl` | English | `en` | Estonian | `et` | Finnish | `fi` |
+| French | `fr` | German | `de` | Greek | `el` | Hebrew | `he` |
+| Hindi | `hi` | Hungarian | `hu` | Indonesian | `id` | Italian | `it` |
+| Japanese | `ja` | Korean | `ko` | Latvian | `lv` | Lithuanian | `lt` |
+| Malay | `ms` | Norwegian (Bokmal) | `nb` | Persian | `fa` | Polish | `pl` |
+| Portuguese | `pt` | Romanian | `ro` | Russian | `ru` | Serbian | `sr` |
+| Slovak | `sk` | Slovenian | `sl` | Spanish | `es` | Swedish | `sv` |
+| Thai | `th` | Turkish | `tr` | Ukrainian | `uk` | Vietnamese | `vi` |
+
+On the first launch, the language follows the Windows display language if it exists, otherwise English. Traditional Chinese is not detected automatically: pick it in the list.
+
+**Available themes (3).** Dark (`dark`, built in), Light (`light`) and ShutTimer (`shuttimer`).
 
 **Format.** A language file is a flat JSON object: `"_name"` is the name shown in the list, then one `"key": "text"` per interface text (same keys as the English block at the top of the script). Keep `{0}`, `{1}`... and `\n` as they are. A missing key falls back to English. A theme file has `"_name"`, colors (`Back`, `Panel`, `Control`, `ControlHover`, `Text`, `Muted`, `Accent`, `AccentText`, `Border`, `Warning`), `DarkTitleBar`, `FontName` and `FontSize`.
 
@@ -612,7 +629,7 @@ Available: French, Spanish, German, Italian, Portuguese, Russian, Japanese and C
 
 **Updates and your edits.** When ShutTimer is updated, the downloaded files are refreshed key by key: texts you edited yourself are kept, new texts are added. The original copies are kept in `.base\` for that purpose.
 
-Fonts: the interface uses Segoe UI by default; Japanese and Chinese characters are displayed through Windows font fallback.
+Fonts: the interface uses Segoe UI by default; characters it does not contain (Japanese, Chinese, Korean, Thai, Hindi...) are displayed through Windows font fallback.
 
 ## 14. Security and privacy
 
@@ -672,7 +689,8 @@ If you used a version before 1.3.0, you can also delete `%APPDATA%\ShutTimer` (S
 - The shutdown always uses Windows' forced mode (see 6.1). There is no option to let applications ask to save.
 - Actions in *Before shutdown* mode need ShutTimer to stay open until that moment. The same applies to the Sleep, Hibernate, Sign out and Lock actions.
 - Hibernate only works if hibernation is enabled in Windows (`powercfg /h on`).
-- Standard Windows dialogs (file picker, text input boxes) stay light with the Dark theme.
+- Standard Windows dialogs (file picker, text input boxes) stay light with the Dark and ShutTimer themes.
+- Arabic, Hebrew and Persian texts are translated, but the window layout is not mirrored (it stays left to right).
 - Display scaling (125 %, 150 %, 175 %...) is handled by the script itself using the Windows system scale. It follows the scale of the primary setup but is not "per-monitor": on a second screen with a different scale, Windows stretches the window.
 - Designed for Windows 10 and 11 with Windows PowerShell 5.1. PowerShell 7 has not been tested.
 
@@ -684,7 +702,7 @@ In the interest of transparency:
 - **Process.** The author described the tool he wanted (a mouse-only shutdown timer for his bedroom PC) and then asked for changes step by step: preset buttons, a custom time slider, program and taskkill lists, tray, dark theme, languages, shortcuts, icons, `.exe` support. After every change he ran the script on his own PC and reported errors and visual problems, and the AI corrected the code.
 - **Testing.** The AI had no Windows or PowerShell available in its environment: it wrote the code **without being able to run it**. Every bug found (for example a hidden window after the relaunch, or typographic quotes breaking the Chinese strings) was found by the author running the script. The tool was tested on Windows 10; Windows 11 and PowerShell 7 have not been tested by the author.
 - **Review.** The code has not been audited by a security professional. It is intentionally a single readable file with no dependency and no network access by default, so that anyone can check what it does. Section 7 to 10 list everything it writes and runs.
-- **Translations.** The nine languages were written by the AI. They are meant for short interface labels and have not been reviewed by native speakers, so some wording may sound unnatural. Corrections are welcome.
+- **Translations.** All 39 translations (every language except English) were written by the AI. They are meant for short interface labels and have not been reviewed by native speakers, so some wording may sound unnatural. Corrections are welcome.
 - **Template.** Since 1.3.1 the common parts of the program come from the author's own template (BigBlow_PoshTemplate), also written with AI help.
 - **Assets.** The icons are the author's own work and are not part of the generated code (embedded as base64, see section 12).
 
