@@ -1,0 +1,16 @@
+{
+  "_name": "ShutTimer",
+  "Back": "#0A1630",
+  "Panel": "#102447",
+  "Control": "#1A3A6B",
+  "ControlHover": "#24508F",
+  "Text": "#F0F0F0",
+  "Muted": "#8FA6C8",
+  "Accent": "#E01010",
+  "AccentText": "#FFFFFF",
+  "Border": "#2F5C9E",
+  "Warning": "#FFB454",
+  "DarkTitleBar": true,
+  "FontName": "Segoe UI",
+  "FontSize": 9.5
+}
